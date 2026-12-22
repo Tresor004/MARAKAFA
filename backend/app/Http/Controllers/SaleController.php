@@ -43,19 +43,23 @@ class SaleController extends Controller
             'items.*.productId'   => ['required', 'integer'],
             'items.*.quantity'    => ['required', 'numeric', 'gt:0', 'max:999999'],
             'items.*.discountPercent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.unit'        => ['nullable', 'in:unit,pack'], // pack = vente en gros (quantité en conditionnements)
             'customerId'          => ['nullable', 'integer'],
             'paymentMethod'       => ['nullable', 'string', 'max:50'],
             'paid'                => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            'dueDate'             => ['nullable', 'date', 'after_or_equal:today'],
         ]);
 
         $sale = $service->create(
             $request->user(),
             array_map(fn ($i) => [
                 'product_id' => $i['productId'], 'quantity' => $i['quantity'], 'discount_percent' => $i['discountPercent'] ?? 0,
+                'unit' => $i['unit'] ?? 'unit',
             ], $d['items']),
             isset($d['paid']) ? (float) $d['paid'] : null,
             $d['paymentMethod'] ?? 'Espèces',
             isset($d['customerId']) ? (int) $d['customerId'] : null,
+            $d['dueDate'] ?? null,
         );
 
         // Renvoie aussi les stocks à jour des produits vendus (évite un rechargement complet)

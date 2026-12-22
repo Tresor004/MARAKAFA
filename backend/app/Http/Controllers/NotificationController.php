@@ -10,8 +10,11 @@ use Illuminate\Support\Facades\DB;
 
 class NotificationController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, \App\Services\NotificationService $notif): JsonResponse
     {
+        // Contrôles quotidiens (stock, péremptions, rappels de crédit) même si l'application reste ouverte plusieurs jours
+        $notif->runDailyChecksOncePerDay();
+
         $user = $request->user();
 
         $rows = AppNotification::visibleTo($user)->orderByDesc('notified_at')->orderByDesc('id')->limit(200)->get();
@@ -33,8 +36,9 @@ class NotificationController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    public function markAllRead(Request $request): JsonResponse
+    public function markAllRead(Request $request, \App\Services\NotificationService $notif): JsonResponse
     {
+        $notif->runDailyChecksOncePerDay(); // les alertes du jour sont incluses dans « tout marquer comme lu »
         $user = $request->user();
 
         $ids = AppNotification::visibleTo($user)

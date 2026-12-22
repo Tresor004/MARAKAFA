@@ -565,8 +565,10 @@ export default function Inventory() {
                   <span className="text-[11px] text-slate-500 font-medium flex-shrink-0">Compté :</span>
                   <div className="flex items-center gap-1 flex-1">
                     <button onClick={() => step(-1)} aria-label="Retirer 1" className="w-8 h-8 rounded-lg bg-white border border-slate-300 flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-95 transition flex-shrink-0"><IconMinus size={13} /></button>
-                    <input type="number" min={0} step="any" className={inputClass + " !py-1.5 text-center flex-1 min-w-0 font-bold"} value={val}
-                      onChange={e => { const v = parseFloat(e.target.value); setCounts(c => ({ ...c, [p.id]: isNaN(v) ? 0 : Math.max(0, v) })); }} />
+                    <input type="text" inputMode="decimal" aria-label={`Quantité comptée ${p.name}`} className={inputClass + " !py-1.5 text-center flex-1 min-w-0 font-bold"}
+                      value={counts[p.id] !== undefined ? String(counts[p.id]) : ""} placeholder={fmtQty(p.stock)}
+                      onChange={e => { const raw = e.target.value.replace(",", "."); const v = parseFloat(raw);
+                        setCounts(c => { const n = { ...c }; if (raw.trim() === "" || isNaN(v)) delete n[p.id]; else n[p.id] = Math.max(0, v); return n; }); }} />
                     <button onClick={() => step(1)} aria-label="Ajouter 1" className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 active:scale-95 transition flex-shrink-0"><IconPlus size={13} /></button>
                   </div>
                   <div className={`flex-shrink-0 min-w-[54px] text-center text-xs font-bold px-2 py-1 rounded-lg ${diff < 0 ? "bg-rose-100 text-rose-700" : diff > 0 ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>

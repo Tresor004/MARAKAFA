@@ -1,32 +1,76 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "../api";
 import { useStore, fmtCurrency } from "../store";
 import { CashSession } from "../types";
 import { Modal, Button, Field, inputClass, useToast } from "./ui";
+import { parseNum } from "../utils/packs";
 
-/** Ouverture de caisse : fond de caisse (espèces mises dans le tiroir au départ). */
+/**
+ * Ouverture de caisse : montant de la journée de la veille, montant présent dans le tiroir et mot de passe du caissier.
+ * Sans caisse ouverte, aucune vente n'est possible ; l'administrateur est alerté de chaque ouverture.
+ */
 export function OpenCashModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { openCashSession } = useStore();
+  const { openCashSession, currentUser } = useStore();
   const { push } = useToast();
+  const [previous, setPrevious] = useState("");
   const [floatAmount, setFloatAmount] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [last, setLast] = useState<CashSession | null>(null);
+
+  // Repère : dernière caisse fermée par ce caissier (le serveur ne renvoie que les siennes, ou toutes pour un admin).
+  useEffect(() => {
+    if (!open || !currentUser) return;
+    let alive = true;
+    api<CashSession[]>("GET", "/cash-sessions")
+      .then(rows => { if (alive) setLast(rows.find(r => r.status === "closed" && r.userId === currentUser.id) ?? null); })
+      .catch(() => { /* simple repère : on s'en passe */ });
+    return () => { alive = false; };
+  }, [open, currentUser]);
+
+  const reset = () => { setPrevious(""); setFloatAmount(""); setPassword(""); };
+  const close = () => { reset(); onClose(); };
+
+  const num = (v: string) => parseNum(v) ?? NaN;
+  const prevNum = num(previous), floatNum = num(floatAmount);
 
   const submit = async () => {
     if (busy) return;
-    const amount = floatAmount === "" ? 0 : Number(floatAmount);
-    if (!Number.isFinite(amount) || amount < 0) return push("Fond de caisse invalide", "error");
+    if (!Number.isFinite(prevNum) || prevNum < 0) return push("Saisissez le montant de la journée de la veille (0 s'il n'y en a pas)", "error");
+    if (!Number.isFinite(floatNum) || floatNum < 0) return push("Saisissez le montant présent dans la caisse (0 si elle est vide)", "error");
+    if (!password) return push("Saisissez votre mot de passe", "error");
     setBusy(true);
-    const ok = await openCashSession(amount);
+    const ok = await openCashSession({ previousDayAmount: prevNum, openingFloat: floatNum, password });
     setBusy(false);
-    if (ok) { push("Caisse ouverte"); setFloatAmount(""); onClose(); }
+    if (ok) { push("Caisse ouverte — l'administrateur a été prévenu"); close(); }
+    else setPassword("");
   };
+  const onEnter = (e: React.KeyboardEvent) => { if (e.key === "Enter") void submit(); };
 
   return (
-    <Modal open={open} onClose={onClose} title="Ouvrir la caisse" size="sm"
-      footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={onClose}>Annuler</Button><Button onClick={submit} disabled={busy}>Ouvrir la caisse</Button></div>}>
-      <Field label="Fond de caisse (espèces dans le tiroir)" hint="Comptez les espèces présentes avant la première vente. Laissez vide si le tiroir est vide.">
-        <input autoFocus type="number" min="0" inputMode="decimal" className={inputClass} placeholder="0" value={floatAmount}
-          onChange={e => setFloatAmount(e.target.value)} onKeyDown={e => { if (e.key === "Enter") void submit(); }} />
-      </Field>
+    <Modal open={open} onClose={close} title="Ouvrir la caisse" size="sm"
+      footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={close}>Annuler</Button><Button onClick={submit} disabled={busy}>Ouvrir la caisse</Button></div>}>
+      <div className="space-y-4">
+        <p className="text-xs text-slate-600">Aucune vente n'est possible tant que la caisse est fermée. L'administrateur sera prévenu de l'ouverture.</p>
+        <Field label="Montant de la journée de la veille" hint="Recette de la journée précédente (0 s'il n'y en a pas).">
+          <input autoFocus type="text" inputMode="decimal" autoComplete="off" className={inputClass} placeholder="0" value={previous}
+            onChange={e => setPrevious(e.target.value)} onKeyDown={onEnter} />
+        </Field>
+        {last && (
+          <div className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">
+            Dernière fermeture{last.closedAt ? ` le ${new Date(last.closedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}` : ""} :
+            ventes <b>{fmtCurrency(last.summary.salesTotal)}</b>{last.countedCash != null && <> · espèces comptées <b>{fmtCurrency(last.countedCash)}</b></>}
+          </div>
+        )}
+        <Field label="Montant présent à l'ouverture" hint="Comptez les espèces du tiroir avant la première vente (0 s'il est vide).">
+          <input type="text" inputMode="decimal" autoComplete="off" className={inputClass} placeholder="0" value={floatAmount}
+            onChange={e => setFloatAmount(e.target.value)} onKeyDown={onEnter} />
+        </Field>
+        <Field label="Votre mot de passe" hint="Confirme que c'est bien vous qui ouvrez la caisse.">
+          <input type="password" autoComplete="current-password" className={inputClass} value={password}
+            onChange={e => setPassword(e.target.value)} onKeyDown={onEnter} />
+        </Field>
+      </div>
     </Modal>
   );
 }
@@ -41,7 +85,7 @@ export function CloseCashModal({ session, onClose }: { session: CashSession | nu
   if (!session) return null;
 
   const s = session.summary;
-  const countedNum = counted === "" ? NaN : Number(counted);
+  const countedNum = parseNum(counted) ?? NaN;
   const diff = Number.isFinite(countedNum) ? countedNum - s.expectedCash : null;
 
   const submit = async () => {
@@ -62,7 +106,7 @@ export function CloseCashModal({ session, onClose }: { session: CashSession | nu
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-2 text-sm">
           <Stat label="Ventes" value={`${s.salesCount} · ${fmtCurrency(s.salesTotal)}`} />
-          <Stat label="Fond de caisse" value={fmtCurrency(session.openingFloat)} />
+          <Stat label="Montant à l'ouverture" value={fmtCurrency(session.openingFloat)} />
           <Stat label="Encaissé en espèces" value={fmtCurrency(s.cashIn)} />
           <Stat label="Remboursements" value={fmtCurrency(s.refunds)} />
           {s.settlements > 0 && <Stat label="Créances encaissées" value={fmtCurrency(s.settlements)} />}
@@ -78,7 +122,7 @@ export function CloseCashModal({ session, onClose }: { session: CashSession | nu
           <span className="text-xl font-black">{fmtCurrency(s.expectedCash)}</span>
         </div>
         <Field label="Espèces comptées">
-          <input autoFocus type="number" min="0" inputMode="decimal" className={inputClass} placeholder="Montant compté" value={counted} onChange={e => setCounted(e.target.value)} />
+          <input autoFocus type="text" inputMode="decimal" autoComplete="off" className={inputClass} placeholder="Montant compté" value={counted} onChange={e => setCounted(e.target.value)} />
         </Field>
         {diff !== null && (
           <div className={`p-3 rounded-xl text-sm font-semibold ${Math.abs(diff) < 0.005 ? "bg-emerald-50 text-emerald-700" : diff < 0 ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>

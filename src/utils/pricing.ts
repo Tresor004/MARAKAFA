@@ -30,14 +30,20 @@ function applies(promo: Promotion, product: Product, qty: number): boolean {
   return true;
 }
 
-export function priceLine(product: Product, qty: number, manualPercent: number, promotions: Promotion[], shopTaxRate: number): PricedLine {
-  const list = r2(qty * product.price);
+/**
+ * @param qty   quantité en unités de détail (c'est elle qui compte pour le stock et les promotions)
+ * @param packs nombre de conditionnements si la ligne est vendue en gros (facturée au prix de gros), sinon null
+ */
+export function priceLine(product: Product, qty: number, manualPercent: number, promotions: Promotion[], shopTaxRate: number, packs: number | null = null): PricedLine {
+  const isPack = packs !== null && (product.packSize ?? 0) > 0 && product.packPrice != null;
+  const list = isPack ? r2((packs as number) * (product.packPrice as number)) : r2(qty * product.price);
+  const unitPrice = isPack ? (product.packPrice as number) / (product.packSize as number) : product.price;
 
   let best: Promotion | null = null;
   let bestDiscount = 0;
   for (const promo of promotions) {
     if (!applies(promo, product, qty)) continue;
-    const raw = promo.type === "percent" ? list * promo.value / 100 : promo.value * qty;
+    const raw = promo.type === "percent" ? (unitPrice * qty) * promo.value / 100 : promo.value * qty;
     const d = r2(Math.min(list, Math.max(0, raw)));
     if (d > bestDiscount + 0.004) { best = promo; bestDiscount = d; }
   }

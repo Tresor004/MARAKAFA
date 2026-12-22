@@ -212,7 +212,33 @@ class ActionService
             'unit'        => ['sometimes', 'nullable', 'string', 'max:30'],
             'barcode'     => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('products', 'barcode')->ignore($ignoreId)],
             'expiryDate'  => ['sometimes', 'nullable', 'date'],
+            'saleMode'    => ['sometimes', 'nullable', Rule::in(['retail', 'wholesale', 'both'])],
+            'packUnit'    => ['sometimes', 'nullable', 'string', 'max:30'],
+            'packSize'    => ['sometimes', 'nullable', 'numeric', 'gt:0', 'max:999999'],
+            'packPrice'   => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999999'],
         ];
+    }
+
+    /** Vente en gros : un conditionnement complet (nom, nombre d'unités, prix) est obligatoire. */
+    private function assertPackConsistency(Product $product): void
+    {
+        $mode = $product->sale_mode ?: Product::RETAIL;
+        if ($mode === Product::RETAIL) {
+            return;
+        }
+        $errors = [];
+        if (trim((string) $product->pack_unit) === '') {
+            $errors['packUnit'] = ['Indiquez le conditionnement de gros (carton, sac, casier…).'];
+        }
+        if ((float) $product->pack_size <= 0) {
+            $errors['packSize'] = ['Indiquez le nombre d\'unités contenues dans un conditionnement.'];
+        }
+        if ($product->pack_price === null || (float) $product->pack_price <= 0) {
+            $errors['packPrice'] = ['Indiquez le prix de vente en gros du conditionnement.'];
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     private function productColumns(array $d): array
@@ -236,6 +262,18 @@ class ActionService
         if (array_key_exists('expiryDate', $d)) {
             $out['expiry_date'] = ($d['expiryDate'] === null || $d['expiryDate'] === '') ? null : $d['expiryDate'];
         }
+        if (array_key_exists('saleMode', $d)) {
+            $out['sale_mode'] = $d['saleMode'] ?: Product::RETAIL;
+        }
+        if (array_key_exists('packUnit', $d)) {
+            $out['pack_unit'] = $d['packUnit'] === null || trim((string) $d['packUnit']) === '' ? null : trim($d['packUnit']);
+        }
+        if (array_key_exists('packSize', $d)) {
+            $out['pack_size'] = $d['packSize'] === null || $d['packSize'] === '' ? null : round((float) $d['packSize'], 3);
+        }
+        if (array_key_exists('packPrice', $d)) {
+            $out['pack_price'] = $d['packPrice'] === null || $d['packPrice'] === '' ? null : round((float) $d['packPrice'], 2);
+        }
         if (! empty($d['category'])) {
             $out['category_id'] = Category::firstOrCreate(['name' => trim($d['category'])])->id;
         }
@@ -246,7 +284,9 @@ class ActionService
     private function productAdd(array $p, User $author): void
     {
         $d = Validator::make($p, $this->productRules())->validate();
-        $product = Product::create($this->productColumns($d));
+        $product = new Product($this->productColumns($d));
+        $this->assertPackConsistency($product);
+        $product->save();
 
         $initial = round((float) ($d['stock'] ?? 0), 3);
         if ($initial > 0) {
@@ -261,7 +301,9 @@ class ActionService
     {
         $product = $this->find(Product::class, $p['id'] ?? null, 'Produit');
         $d = Validator::make($p['data'] ?? [], $this->productRules(true, $product->id))->validate();
-        $product->update($this->productColumns($d));
+        $product->fill($this->productColumns($d));
+        $this->assertPackConsistency($product);
+        $product->save();
 
         if (array_key_exists('stock', $d) && $d['stock'] !== null) {
             $this->stock->set($product->id, (float) $d['stock'], [
@@ -295,12 +337,18 @@ class ActionService
 
     private function customerExtraRules(): array
     {
-        return ['creditLimit' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999999']];
+        return [
+            'creditLimit'       => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999999'],
+            'reminderEveryDays' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:365'], // null = réglage boutique, 0 = jamais
+        ];
     }
 
     private function customerColumns(array $d): array
     {
-        $out = collect($d)->except('creditLimit')->all();
+        $out = collect($d)->except(['creditLimit', 'reminderEveryDays'])->all();
+        if (array_key_exists('reminderEveryDays', $d)) {
+            $out['reminder_every_days'] = ($d['reminderEveryDays'] === null || $d['reminderEveryDays'] === '') ? null : (int) $d['reminderEveryDays'];
+        }
         if (array_key_exists('creditLimit', $d)) {
             $out['credit_limit'] = ($d['creditLimit'] === null || $d['creditLimit'] === '') ? null : round((float) $d['creditLimit'], 2);
         }

@@ -10,7 +10,14 @@ export interface Product {
   barcode?: string | null;
   expiryDate?: string | null;
   taxRate?: number | null;   // TVA du produit (%) ; null/absent = taux par défaut de la boutique
+  /** retail = détail uniquement, wholesale = gros uniquement, both = gros et détail */
+  saleMode?: SaleMode;
+  packUnit?: string | null;   // conditionnement de gros : carton, sac, casier…
+  packSize?: number | null;   // nombre d'unités de détail dans un conditionnement
+  packPrice?: number | null;  // prix de vente en gros (TTC) d'un conditionnement
 }
+
+export type SaleMode = "retail" | "wholesale" | "both";
 
 export interface SaleItem {
   id?: string;
@@ -26,6 +33,11 @@ export interface SaleItem {
   discountAmount?: number;    // remise totale (promotion + manuelle)
   promotionLabel?: string | null;
   returnedQuantity?: number;
+  saleUnit?: "unit" | "pack";     // pack = vendu en gros (quantity reste en unités de détail)
+  packUnit?: string | null;
+  packSize?: number | null;
+  packQuantity?: number | null;   // nombre de conditionnements vendus
+  packPrice?: number | null;
 }
 
 export interface SaleReturn {
@@ -64,6 +76,7 @@ export interface Sale {
   balanceDue?: number;       // reste à payer par le client
   returnedTotal?: number;    // valeur déjà restituée par des retours
   paymentStatus?: "paid" | "partial" | "unpaid";
+  dueDate?: string | null;   // date limite de paiement du crédit
   returns?: SaleReturn[];
 }
 
@@ -100,6 +113,12 @@ export interface Customer {
   totalPurchases: number;
   creditLimit?: number | null;  // plafond de crédit (null = illimité)
   balance?: number;             // créance : ce que le client doit
+  overdueAmount?: number;       // part de la créance dont l'échéance est dépassée
+  nextDueDate?: string | null;  // plus ancienne échéance non réglée
+  reminderEveryDays?: number | null; // rappel : null = réglage de la boutique, 0 = jamais
+  lastRemindedAt?: string | null;
+  lastDunnedAt?: string | null; // dernière relance envoyée au client
+  dunningCount?: number;
   createdAt: string;
 }
 
@@ -229,8 +248,10 @@ export interface ShopSettings {
   invoiceFooter: string;
   thankYouMessage: string;
   maxDiscountPercent: number;   // remise manuelle maximale d'un caissier (%)
-  requireCashSession: boolean;  // vente impossible sans caisse ouverte
+  requireCashSession: boolean;  // obsolète : une caisse fermée empêche toujours la vente
   allowCredit: boolean;         // ventes à crédit / paiements partiels
+  creditDefaultDays: number;    // délai de paiement proposé pour un crédit (jours)
+  debtReminderDays: number;     // fréquence des rappels de créances (jours, 0 = jamais)
 }
 
 // ───────────────────────── Journal de stock, promotions, caisse ─────────────────────────
@@ -290,7 +311,8 @@ export interface CashSession {
   status: "open" | "closed";
   openedAt: string;
   closedAt: string | null;
-  openingFloat: number;
+  openingFloat: number;         // montant présent dans le tiroir à l'ouverture
+  previousDayAmount: number | null; // montant de la journée de la veille déclaré à l'ouverture
   expectedCash: number;
   countedCash: number | null;
   difference: number | null;

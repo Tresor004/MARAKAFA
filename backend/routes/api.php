@@ -70,6 +70,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:300,1'])->group(function 
     Route::post('/cash-sessions/{cashSession}/close', [CashSessionController::class, 'close'])->middleware('permission:sales');
     Route::get('/customers/{customer}/account', [CustomerAccountController::class, 'show'])->middleware('permission:customers,sales');
     Route::post('/customers/{customer}/payments', [CustomerAccountController::class, 'store'])->middleware('permission:sales,customers');
+    Route::post('/customers/{customer}/dunning', [CustomerAccountController::class, 'dunning'])->middleware('permission:customers,sales');
 
     // Écritures dédiées
     Route::post('/sales', [SaleController::class, 'store'])->middleware('permission:sales');

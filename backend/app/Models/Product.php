@@ -14,6 +14,7 @@ class Product extends Model
     protected $fillable = [
         'name', 'category_id', 'price', 'cost', 'tax_rate',
         'stock', 'min_stock', 'unit', 'barcode', 'expiry_date',
+        'sale_mode', 'pack_unit', 'pack_size', 'pack_price',
     ];
 
     protected $casts = [
@@ -23,6 +24,8 @@ class Product extends Model
         'stock'       => 'float',
         'min_stock'   => 'float',
         'expiry_date' => 'date',
+        'pack_size'   => 'float',
+        'pack_price'  => 'float',
     ];
 
     public function category(): BelongsTo
@@ -46,6 +49,20 @@ class Product extends Model
     }
 
     // ── Helpers ──────────────────────────────────────────────
+    public const RETAIL = 'retail';        // détail uniquement
+    public const WHOLESALE = 'wholesale';  // gros uniquement (par conditionnement)
+    public const BOTH = 'both';            // gros et détail
+
+    public function sellsRetail(): bool
+    {
+        return ($this->sale_mode ?: self::RETAIL) !== self::WHOLESALE;
+    }
+
+    public function sellsWholesale(): bool
+    {
+        return in_array($this->sale_mode, [self::WHOLESALE, self::BOTH], true)
+            && (float) $this->pack_size > 0 && $this->pack_price !== null;
+    }
     public function isLowStock(): bool
     {
         return $this->stock <= $this->min_stock;

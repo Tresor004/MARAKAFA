@@ -14,7 +14,8 @@ export default function Stock({ initialFilter = "all" }: { initialFilter?: "all"
   const [modalOpen, setModalOpen] = useState(false);
   const [targetProduct, setTargetProduct] = useState<string | null>(null);
   const [mode, setMode] = useState<"add" | "remove">("add");
-  const [qty, setQty] = useState(0);
+  const [qtyInput, setQtyInput] = useState("");
+  const qty = Number(qtyInput.replace(",", ".")) || 0;
   const [reason, setReason] = useState("");
 
   const list = useMemo(() => {
@@ -28,7 +29,7 @@ export default function Stock({ initialFilter = "all" }: { initialFilter?: "all"
   const totalValue = products.reduce((a, b) => a + b.stock * b.cost, 0);
   const lowCount = products.filter(p => p.stock <= p.minStock).length;
 
-  const openModal = (productId: string, m: "add" | "remove") => { setTargetProduct(productId); setMode(m); setQty(0); setReason(""); setModalOpen(true); };
+  const openModal = (productId: string, m: "add" | "remove") => { setTargetProduct(productId); setMode(m); setQtyInput(""); setReason(""); setModalOpen(true); };
 
   const confirmAdjust = async () => {
     if (!targetProduct || qty <= 0) return push("Quantité invalide", "error");
@@ -62,7 +63,7 @@ export default function Stock({ initialFilter = "all" }: { initialFilter?: "all"
         </div>
         <div className="grid grid-cols-2 sm:inline-flex bg-white border border-slate-200 rounded-xl p-1 text-sm w-full sm:w-auto">
           <button onClick={() => setView("stock")} className={`px-4 py-2 sm:py-1.5 rounded-lg font-medium transition ${view === "stock" ? "bg-slate-900 text-white" : "text-slate-700"}`}>Articles</button>
-          <button onClick={() => setView("journal")} className={`px-4 py-2 sm:py-1.5 rounded-lg font-medium transition ${view === "journal" ? "bg-slate-900 text-white" : "text-slate-700"}`}>Journal des mouvements</button>
+          <button onClick={() => setView("journal")} className={`px-4 py-2 sm:py-1.5 rounded-lg font-medium transition ${view === "journal" ? "bg-slate-900 text-white" : "text-slate-700"}`}><span className="sm:hidden">Mouvements</span><span className="hidden sm:inline">Journal des mouvements</span></button>
         </div>
       </div>
 
@@ -175,7 +176,7 @@ export default function Stock({ initialFilter = "all" }: { initialFilter?: "all"
                 <div><b>Produit :</b> {p.name}</div>
                 <div><b>Stock actuel :</b> {p.stock} {p.unit}</div>
               </div>
-              <Field label="Quantité"><input type="number" className={inputClass} value={qty} onChange={e => setQty(+e.target.value)} placeholder="0" /></Field>
+              <Field label="Quantité"><input type="text" inputMode="decimal" autoFocus className={inputClass} value={qtyInput} onChange={e => setQtyInput(e.target.value.replace(/[^d.,]/g, ""))} placeholder="Ex : 10" /></Field>
               <Field label="Motif / Commentaire"><input className={inputClass} value={reason} onChange={e => setReason(e.target.value)} placeholder={mode === "add" ? "Réception commande, inventaire..." : "Perte, casse, échantillon..."} /></Field>
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" onClick={() => setModalOpen(false)}>Annuler</Button>

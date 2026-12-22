@@ -23,3 +23,16 @@ html, body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* ── Téléphones et tablettes ── */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
+/* Les champs date natifs ont une largeur minimale qui déborde sur petit écran */
+input[type="date"], input[type="time"], input[type="month"] { min-width: 0; max-width: 100%; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+input[type="date"] { min-height: 2.5rem; }
+/* Pas de flèches sur les champs numériques restants */
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+/* Tableaux : défilement horizontal fluide au doigt */
+.overflow-x-auto { -webkit-overflow-scrolling: touch; }

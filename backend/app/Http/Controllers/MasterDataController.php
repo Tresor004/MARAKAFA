@@ -20,7 +20,7 @@ class MasterDataController extends Controller
 {
     public function customers(): JsonResponse
     {
-        return response()->json(Customer::withSum('sales', 'balance_due')->orderBy('name')->get()->map(fn ($c) => Present::customer($c))->values());
+        return response()->json(Customer::withCreditSummary()->orderBy('name')->get()->map(fn ($c) => Present::customer($c))->values());
     }
 
     public function suppliers(): JsonResponse
@@ -124,11 +124,14 @@ class MasterDataController extends Controller
             'maxDiscountPercent' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'requireCashSession' => ['sometimes', 'boolean'],
             'allowCredit'        => ['sometimes', 'boolean'],
+            'creditDefaultDays'  => ['sometimes', 'integer', 'min:1', 'max:365'],
+            'debtReminderDays'   => ['sometimes', 'integer', 'min:0', 'max:365'],
         ]);
 
         $map = ['currencyCode' => 'currency_code', 'taxRate' => 'tax_rate', 'invoicePrefix' => 'invoice_prefix',
                 'invoiceFooter' => 'invoice_footer', 'thankYouMessage' => 'thank_you_message',
-                'maxDiscountPercent' => 'max_discount_percent', 'requireCashSession' => 'require_cash_session', 'allowCredit' => 'allow_credit'];
+                'maxDiscountPercent' => 'max_discount_percent', 'requireCashSession' => 'require_cash_session', 'allowCredit' => 'allow_credit',
+                'creditDefaultDays' => 'credit_default_days', 'debtReminderDays' => 'debt_reminder_days'];
         $cols = [];
         foreach ($d as $k => $v) {
             $cols[$map[$k] ?? $k] = ($v === '') ? null : $v;

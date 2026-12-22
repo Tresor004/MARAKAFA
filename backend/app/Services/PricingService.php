@@ -25,10 +25,12 @@ class PricingService
      * @return array{list_total:float, promotion:?Promotion, promotion_discount:float, discount_percent:float,
      *               discount_amount:float, total:float, tax_rate:float, tax_amount:float}
      */
-    public function line(Product $product, float $qty, float $manualPercent, Collection $promotions, float $shopTaxRate): array
+    public function line(Product $product, float $qty, float $manualPercent, Collection $promotions, float $shopTaxRate, ?float $packs = null): array
     {
-        $price = (float) $product->price;
-        $list = round($qty * $price, 2);
+        // Vente en gros : $qty = unités de détail, $packs = conditionnements, facturés au prix de gros.
+        $isPack = $packs !== null;
+        $price = $isPack ? (float) $product->pack_price / (float) $product->pack_size : (float) $product->price;
+        $list = $isPack ? round($packs * (float) $product->pack_price, 2) : round($qty * $price, 2);
 
         // La promotion la plus avantageuse pour le client l'emporte (pas de cumul entre promotions)
         $best = null;

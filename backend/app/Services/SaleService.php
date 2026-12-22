@@ -34,12 +34,12 @@ class SaleService
      *
      * @param  array<int, array{product_id:int, quantity:float|int|string, discount_percent?:float|int|string|null}>  $items
      */
-    public function create(User $cashier, array $items, ?float $paid = null, string $paymentMethod = 'Espèces', ?int $customerId = null): Sale
+    public function create(User $cashier, array $items, ?float $paid = null, string $paymentMethod = 'Espèces', ?int $customerId = null, ?string $dueDate = null): Sale
     {
         // Rejoue la transaction si deux caisses obtiennent le même numéro de facture au même instant.
         for ($attempt = 1; ; $attempt++) {
             try {
-                return DB::transaction(fn () => $this->doCreate($cashier, $items, $paid, $paymentMethod, $customerId));
+                return DB::transaction(fn () => $this->doCreate($cashier, $items, $paid, $paymentMethod, $customerId, $dueDate));
             } catch (QueryException $e) {
                 if ($attempt >= 3 || ! str_contains(strtolower($e->getMessage()), 'unique')) {
                     throw $e;
@@ -48,7 +48,7 @@ class SaleService
         }
     }
 
-    private function doCreate(User $cashier, array $items, ?float $paid, string $paymentMethod, ?int $customerId): Sale
+    private function doCreate(User $cashier, array $items, ?float $paid, string $paymentMethod, ?int $customerId, ?string $dueDate): Sale
     {
         $settings = ShopSetting::instance();
         $shopRate = (float) $settings->tax_rate;
@@ -56,16 +56,18 @@ class SaleService
 
         $session = $this->sessions->forPayment($cashier, true);
 
-        // Fusionne les lignes identiques (même produit, même remise manuelle)
+        // Fusionne les lignes identiques (même produit, même unité de vente, même remise manuelle)
         $merged = [];
         foreach ($items as $item) {
             $pid = (int) $item['product_id'];
             $pct = round((float) ($item['discount_percent'] ?? 0), 2);
-            $key = $pid . '|' . $pct;
+            $unit = ($item['unit'] ?? 'unit') === 'pack' ? 'pack' : 'unit';
+            $key = $pid . '|' . $unit . '|' . $pct;
             $merged[$key] = [
-                'pid' => $pid,
-                'pct' => $pct,
-                'qty' => round(($merged[$key]['qty'] ?? 0) + (float) $item['quantity'], 3),
+                'pid'  => $pid,
+                'pct'  => $pct,
+                'unit' => $unit,
+                'qty'  => round(($merged[$key]['qty'] ?? 0) + (float) $item['quantity'], 3),
             ];
         }
 
@@ -96,7 +98,20 @@ class SaleService
                 ]);
             }
 
-            $line = $this->pricing->line($product, $m['qty'], $m['pct'], $promotions, $shopRate) + ['product' => $product, 'qty' => $m['qty']];
+            // Gros : la quantité saisie compte des conditionnements ; le stock est retiré en unités de détail.
+            $packs = null;
+            $qty = $m['qty'];
+            if ($m['unit'] === 'pack') {
+                if (! $product->sellsWholesale()) {
+                    throw ValidationException::withMessages(['items' => ["« {$product->name} » n'est pas vendu en gros."]]);
+                }
+                $packs = $m['qty'];
+                $qty = round($packs * (float) $product->pack_size, 3);
+            } elseif (! $product->sellsRetail()) {
+                throw ValidationException::withMessages(['items' => ["« {$product->name} » est vendu uniquement en gros (par {$product->pack_unit})."]]);
+            }
+
+            $line = $this->pricing->line($product, $qty, $m['pct'], $promotions, $shopRate, $packs) + ['product' => $product, 'qty' => $qty, 'packs' => $packs];
             $total += $line['total'];
             $tax += $line['tax_amount'];
             $lines[] = $line;
@@ -111,6 +126,16 @@ class SaleService
 
         if ($customerId !== null && ! ($customer = Customer::find($customerId))) {
             throw ValidationException::withMessages(['customer_id' => ['Client introuvable.']]);
+        }
+
+        // Crédit : date limite de paiement (proposée par défaut selon le délai réglé dans la boutique).
+        $due = null;
+        if ($balance > 0.004) {
+            $due = $dueDate ? \Illuminate\Support\Carbon::parse($dueDate)->toDateString()
+                : today()->addDays(max(1, (int) ($settings->credit_default_days ?? 30)))->toDateString();
+            if ($due < $date) {
+                throw ValidationException::withMessages(['dueDate' => ['La date limite de paiement ne peut pas être passée.']]);
+            }
         }
 
         if ($balance > 0.004) {
@@ -145,6 +170,7 @@ class SaleService
             'payment_method'  => $paymentMethod,
             'sale_date'       => $date,
             'cash_session_id' => $session?->id,
+            'due_date'        => $due,
         ]);
 
         foreach ($lines as $line) {
@@ -162,7 +188,7 @@ class SaleService
                 'product_id'       => $product->id,
                 'product_name'     => $product->name,
                 'quantity'         => $line['qty'],
-                'unit_price'       => $product->price,
+                'unit_price'       => $line['packs'] !== null ? round((float) $product->pack_price / (float) $product->pack_size, 2) : $product->price,
                 'unit_cost'        => $product->cost,
                 'total'            => $line['total'],
                 'tax_rate'         => $line['tax_rate'],
@@ -171,6 +197,11 @@ class SaleService
                 'discount_amount'  => $line['discount_amount'],
                 'promotion_id'     => $line['promotion']?->id,
                 'promotion_label'  => $line['promotion']?->label(),
+                'sale_unit'        => $line['packs'] !== null ? 'pack' : 'unit',
+                'pack_unit'        => $line['packs'] !== null ? $product->pack_unit : null,
+                'pack_size'        => $line['packs'] !== null ? $product->pack_size : null,
+                'pack_quantity'    => $line['packs'],
+                'pack_price'       => $line['packs'] !== null ? $product->pack_price : null,
             ]);
         }
 

@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { Customer } from "../types";
 import { api, errMsg } from "../api";
 import { useStore, fmtCurrency, fmtDate } from "../store";
+import { todayIso, parseNum } from "../utils/packs";
 import { Modal, Button, Field, inputClass, useToast, SearchSelect } from "./ui";
 import { PAYMENT_METHODS, CASH_METHOD } from "../constants";
 
 interface Account {
   balance: number;
   creditLimit: number | null;
-  openSales: { id: string; invoiceNo: string; date: string; total: number; balanceDue: number }[];
+  openSales: { id: string; invoiceNo: string; date: string; total: number; balanceDue: number; dueDate?: string | null }[];
   payments: { id: string; date: string; amount: number; method: string; userName: string }[];
 }
 
@@ -35,7 +36,7 @@ export default function SettleModal({ customer, saleId, onClose }: { customer: C
 
   if (!customer) return null;
   const due = target ? acc?.openSales.find(s => s.id === target)?.balanceDue ?? 0 : acc?.balance ?? 0;
-  const amt = Number(amount);
+  const amt = parseNum(amount) ?? 0;
 
   const submit = async () => {
     if (busy || !acc) return;
@@ -61,11 +62,12 @@ export default function SettleModal({ customer, saleId, onClose }: { customer: C
           </div>
           <div className="border border-slate-200 rounded-xl overflow-hidden">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-600 uppercase"><tr><th className="py-2 px-3 text-left">Facture</th><th className="py-2 px-3 text-left">Date</th><th className="py-2 px-3 text-right">Reste dû</th></tr></thead>
+              <thead className="bg-slate-50 text-xs text-slate-600 uppercase"><tr><th className="py-2 px-3 text-left">Facture</th><th className="py-2 px-3 text-left">Échéance</th><th className="py-2 px-3 text-right">Reste dû</th></tr></thead>
               <tbody>
                 {acc.openSales.map(s => (
                   <tr key={s.id} className="border-t border-slate-100">
-                    <td className="py-2 px-3 font-mono text-xs">{s.invoiceNo}</td><td className="py-2 px-3 text-slate-600">{fmtDate(s.date)}</td>
+                    <td className="py-2 px-3 font-mono text-xs">{s.invoiceNo}<div className="font-sans text-[10px] text-slate-400">du {fmtDate(s.date)}</div></td>
+                    <td className="py-2 px-3 text-xs">{s.dueDate ? <span className={s.dueDate < todayIso() ? "text-rose-600 font-semibold" : "text-slate-600"}>{fmtDate(s.dueDate)}{s.dueDate < todayIso() && " · en retard"}</span> : "—"}</td>
                     <td className="py-2 px-3 text-right font-semibold">{fmtCurrency(s.balanceDue)}</td>
                   </tr>
                 ))}
@@ -82,7 +84,7 @@ export default function SettleModal({ customer, saleId, onClose }: { customer: C
             </Field>
           </div>
           <Field label="Montant encaissé" hint={`Maximum : ${fmtCurrency(due)}`}>
-            <input type="number" min="0" max={due} step="any" inputMode="decimal" className={inputClass} value={amount} onChange={e => setAmount(e.target.value)}
+            <input type="text" inputMode="decimal" className={inputClass} placeholder="Montant" value={amount} onChange={e => setAmount(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") void submit(); }} />
           </Field>
           {acc.payments.length > 0 && (

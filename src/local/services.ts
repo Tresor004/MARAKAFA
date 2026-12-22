@@ -4,7 +4,8 @@
  * une erreur levée n'importe où annule l'ensemble de l'opération.
  */
 import type { Db, UserRow, ProductRow, SaleRow, SaleItemRow, SaleReturnRow, PromotionRow, CashSessionRow, PurchaseRow, PurchaseItemRow, LossRow, PendingRow } from "./db";
-import { nextId, isoDate, nowIso, round, hashPassword, randomHex, PERMISSIONS } from "./db";
+import { nextId, isoDate, nowIso, round, hashPassword, randomHex, PERMISSIONS, addDaysIso, daysBetween } from "./db";
+import type { CustomerRow } from "./db";
 import { HttpError, V, invalid, forbidden, isObj, has, blank } from "./http";
 import { isRunning } from "./present";
 
@@ -23,6 +24,16 @@ const nf0 = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d)
 const fmt3 = (n: number) => String(round(n, 3));
 
 const activeProduct = (db: Db, id: number) => db.products.find(p => p.id === id && !p.deleted);
+const sellsRetail = (p: ProductRow) => (p.saleMode ?? "retail") !== "wholesale";
+const sellsWholesale = (p: ProductRow) => (p.saleMode === "wholesale" || p.saleMode === "both") && (p.packSize ?? 0) > 0 && p.packPrice != null;
+
+/** Vente en gros : un conditionnement complet (nom, nombre d'unités, prix) est obligatoire. */
+function assertPackConsistency(p: ProductRow) {
+  if ((p.saleMode ?? "retail") === "retail") return;
+  if (!p.packUnit || !p.packUnit.trim()) throw invalid("packUnit", "Indiquez le conditionnement de gros (carton, sac, casier…).");
+  if (!(p.packSize && p.packSize > 0)) throw invalid("packSize", "Indiquez le nombre d'unités contenues dans un conditionnement.");
+  if (!(p.packPrice != null && p.packPrice > 0)) throw invalid("packPrice", "Indiquez le prix de vente en gros du conditionnement.");
+}
 
 function findOr<T extends { id: number; deleted?: boolean }>(rows: T[], id: unknown, label: string): T {
   const n = Number(id);
@@ -86,6 +97,45 @@ export function runDailyChecksOncePerDay(db: Db) {
     notifyAll(db, "Produits périmés détectés",
       `${expired.length} produit(s) périmé(s) nécessite(nt) une déclaration de perte : ${expired.map(p => p.name).join(", ")}. Veuillez déclarer ces pertes dans le module Pertes & Péremptions.`,
       "warning", null, "losses", null, "losses");
+  }
+  runCreditReminders(db);
+}
+
+/** Solde, part échue et plus ancienne échéance non réglée d'un client. */
+export function creditSummary(db: Db, c: CustomerRow) {
+  const today = isoDate();
+  const open = db.sales.filter(x => x.customerId === c.id && x.balanceDue > 0.004);
+  const balance = round(open.reduce((a, x) => a + x.balanceDue, 0), 2);
+  const overdue = round(open.filter(x => x.dueDate && x.dueDate < today).reduce((a, x) => a + x.balanceDue, 0), 2);
+  const dues = open.map(x => x.dueDate).filter((d): d is string => !!d).sort();
+  return { balance, overdue, nextDueDate: dues[0] ?? null, open };
+}
+
+/** Rappels de crédit (NotificationService::runCreditReminders) : échéance dépassée, puis à la fréquence choisie. */
+export function runCreditReminders(db: Db) {
+  const today = isoDate();
+  const def = db.settings.debtReminderDays ?? 3;
+  const cur = db.settings.currency || "FCFA";
+  const money = (n: number) => `${nf0(n)} ${cur}`;
+  const fr = (iso: string) => iso.split("-").reverse().join("/");
+  for (const c of db.customers.filter(x => !x.deleted)) {
+    const { balance, overdue, nextDueDate, open } = creditSummary(db, c);
+    if (balance <= 0.004) continue;
+    const newlyOverdue = open.filter(x => x.dueDate && x.dueDate < today && !x.overdueNotifiedAt);
+    const every = c.reminderEveryDays ?? def;
+    const reminderDue = every > 0 && (!c.lastRemindedAt || addDaysIso(c.lastRemindedAt, every) <= today);
+    if (!newlyOverdue.length && !reminderDue) continue;
+    if (overdue > 0.004) {
+      const days = nextDueDate ? daysBetween(nextDueDate, today) : 0;
+      notifyAll(db, "Crédit en retard",
+        `${c.name} doit ${money(balance)}, dont ${money(overdue)} en retard${nextDueDate ? ` (échéance du ${fr(nextDueDate)}, ${days} jour${days > 1 ? "s" : ""})` : ""}. Pensez à le relancer.`,
+        "error", null, "customers", String(c.id), "customers");
+    } else {
+      notifyAll(db, "Rappel de crédit", `${c.name} vous doit ${money(balance)}${nextDueDate ? ` (à payer avant le ${fr(nextDueDate)})` : ""}.`,
+        "warning", null, "customers", String(c.id), "customers");
+    }
+    newlyOverdue.forEach(x => { x.overdueNotifiedAt = nowIso(); });
+    c.lastRemindedAt = today;
   }
 }
 
@@ -156,12 +206,14 @@ function promoDiscount(p: PromotionRow, unitPrice: number, qty: number) {
   return round(Math.min(list, Math.max(0, d)), 2);
 }
 
-function priceLine(product: ProductRow, qty: number, manualPercent: number, promos: PromotionRow[], shopRate: number) {
-  const list = round(qty * product.price, 2);
+function priceLine(product: ProductRow, qty: number, manualPercent: number, promos: PromotionRow[], shopRate: number, packs: number | null = null) {
+  // Vente en gros : qty = unités de détail, packs = conditionnements facturés au prix de gros
+  const unitPrice = packs !== null ? (product.packPrice ?? 0) / (product.packSize || 1) : product.price;
+  const list = packs !== null ? round(packs * (product.packPrice ?? 0), 2) : round(qty * product.price, 2);
   let best: PromotionRow | null = null, bestDiscount = 0;
   for (const promo of promos) {
     if (!promoApplies(promo, product, qty)) continue;
-    const d = promoDiscount(promo, product.price, qty);
+    const d = promoDiscount(promo, unitPrice, qty);
     if (d > bestDiscount + 0.004) { best = promo; bestDiscount = d; }
   }
   const afterPromo = round(list - bestDiscount, 2);
@@ -198,18 +250,24 @@ export function cashSummary(db: Db, c: CashSessionRow) {
 
 function cashForPayment(db: Db, u: UserRow, required: boolean) {
   const session = currentCash(db, u);
-  if (!session && required && db.settings.requireCashSession) throw invalid("session", "Ouvrez votre caisse avant d'encaisser.");
+  if (!session && required) throw invalid("session", "La caisse est fermée : ouvrez votre caisse avant d'encaisser.");
   return session;
 }
 
-export function cashOpen(db: Db, u: UserRow, openingFloat: number) {
-  if (openingFloat < 0) throw invalid("openingFloat", "Le fond de caisse ne peut pas être négatif.");
+/** Ouverture : montant de la veille + montant à l'ouverture (mot de passe vérifié par la route). Les administrateurs sont prévenus. */
+export function cashOpen(db: Db, u: UserRow, openingFloat: number, previousDayAmount: number) {
+  if (openingFloat < 0) throw invalid("openingFloat", "Le montant à l'ouverture ne peut pas être négatif.");
+  if (previousDayAmount < 0) throw invalid("previousDayAmount", "Le montant de la veille ne peut pas être négatif.");
   if (currentCash(db, u)) throw invalid("session", "Vous avez déjà une caisse ouverte.");
   const row: CashSessionRow = {
     id: nextId(db, "cashSessions"), userId: u.id, openedAt: nowIso(), closedAt: null, openingFloat: round(openingFloat, 2),
-    expectedCash: null, countedCash: null, difference: null, note: null, status: "open",
+    previousDayAmount: round(previousDayAmount, 2), expectedCash: null, countedCash: null, difference: null, note: null, status: "open",
   };
   db.cashSessions.push(row);
+  const at = new Date(row.openedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  notifyAdmins(db, "Caisse ouverte",
+    `${u.name} a ouvert sa caisse à ${at} — montant de la veille : ${nf0(row.previousDayAmount ?? 0)}, montant à l'ouverture : ${nf0(row.openingFloat)}.`,
+    "info", u, "sales");
   return row;
 }
 
@@ -240,28 +298,30 @@ export function createSale(db: Db, cashier: UserRow, body: Obj): SaleRow {
   const customerId = v.int("customerId") ?? null;
   const paymentMethod = v.str("paymentMethod", { max: 50 }) || "Espèces";
   const paidIn = v.num("paid", { min: 0, max: 999999999999 });
+  const dueIn = v.date("dueDate") || null;
 
   const settings = db.settings;
   const shopRate = settings.taxRate;
   const date = isoDate();
   const session = cashForPayment(db, cashier, true);
 
-  // Fusionne les lignes identiques (même produit, même remise manuelle)
-  const merged = new Map<string, { pid: number; pct: number; qty: number }>();
+  // Fusionne les lignes identiques (même produit, même unité de vente, même remise manuelle)
+  const merged = new Map<string, { pid: number; pct: number; qty: number; unit: "unit" | "pack" }>();
   rawItems.forEach((it, i) => {
     if (!isObj(it)) throw invalid(`items.${i}`, "Article invalide.");
     const iv = new V(it);
     const pid = iv.int("productId", { required: true }) as number;
     const qty = iv.num("quantity", { required: true, gt: 0, max: 999999 }) as number;
     const pct = round(iv.num("discountPercent", { min: 0, max: 100 }) ?? 0, 2);
-    const key = `${pid}|${pct}`;
-    merged.set(key, { pid, pct, qty: round((merged.get(key)?.qty ?? 0) + qty, 3) });
+    const unit = iv.oneOf("unit", ["unit", "pack"] as const) ?? "unit";
+    const key = `${pid}|${unit}|${pct}`;
+    merged.set(key, { pid, pct, unit, qty: round((merged.get(key)?.qty ?? 0) + qty, 3) });
   });
 
   const promos = db.promotions.filter(p => isRunning(p, date));
   const maxDiscount = settings.maxDiscountPercent;
   const canOverride = isAdmin(db, cashier);
-  const lines: (ReturnType<typeof priceLine> & { product: ProductRow; qty: number })[] = [];
+  const lines: (ReturnType<typeof priceLine> & { product: ProductRow; qty: number; packs: number | null })[] = [];
   let total = 0, tax = 0;
   for (const m of merged.values()) {
     const product = activeProduct(db, m.pid);
@@ -270,7 +330,14 @@ export function createSale(db: Db, cashier: UserRow, body: Obj): SaleRow {
     if (!canOverride && m.pct > maxDiscount + 0.0001) {
       throw invalid("items", `Remise de ${m.pct} % non autorisée pour « ${product.name} » (maximum ${maxDiscount} %). Demandez à un administrateur.`);
     }
-    const line = { ...priceLine(product, m.qty, m.pct, promos, shopRate), product, qty: m.qty };
+    let packs: number | null = null, qty = m.qty;
+    if (m.unit === "pack") {
+      if (!sellsWholesale(product)) throw invalid("items", `« ${product.name} » n'est pas vendu en gros.`);
+      packs = m.qty; qty = round(packs * (product.packSize as number), 3);
+    } else if (!sellsRetail(product)) {
+      throw invalid("items", `« ${product.name} » est vendu uniquement en gros (par ${product.packUnit}).`);
+    }
+    const line = { ...priceLine(product, qty, m.pct, promos, shopRate, packs), product, qty, packs };
     total += line.total; tax += line.taxAmount;
     lines.push(line);
   }
@@ -284,6 +351,11 @@ export function createSale(db: Db, cashier: UserRow, body: Obj): SaleRow {
   const customer = customerId !== null ? db.customers.find(c => c.id === customerId && !c.deleted) : undefined;
   if (customerId !== null && !customer) throw invalid("customerId", "Client introuvable.");
 
+  let dueDate: string | null = null;
+  if (balance > 0.004) {
+    dueDate = dueIn ?? addDaysIso(date, Math.max(1, settings.creditDefaultDays ?? 30));
+    if (dueDate < date) throw invalid("dueDate", "La date limite de paiement ne peut pas être passée.");
+  }
   if (balance > 0.004) {
     if (!settings.allowCredit) throw invalid("paid", "Le montant payé est inférieur au total à régler.");
     if (!customer) throw invalid("customerId", "Choisissez un client pour enregistrer une vente à crédit ou un paiement partiel.");
@@ -299,7 +371,7 @@ export function createSale(db: Db, cashier: UserRow, body: Obj): SaleRow {
     id: nextId(db, "sales"), invoiceNo: nextNumber(settings.invoicePrefix || "FAC", db.sales.map(x => x.invoiceNo)),
     customerId: customer?.id ?? null, userId: cashier.id, total, taxRate: shopRate, taxAmount: tax, paid,
     change: round(Math.max(0, paid - total), 2), amountPaid, balanceDue: balance, returnedTotal: 0, paymentMethod,
-    date, createdAt: nowIso(), cashSessionId: session?.id ?? null, items: [],
+    date, createdAt: nowIso(), cashSessionId: session?.id ?? null, items: [], dueDate, overdueNotifiedAt: null,
   };
   db.sales.push(sale);
 
@@ -309,9 +381,12 @@ export function createSale(db: Db, cashier: UserRow, body: Obj): SaleRow {
     });
     const item: SaleItemRow = {
       id: nextId(db, "saleItems"), productId: line.product.id, name: line.product.name, quantity: line.qty,
-      price: line.product.price, cost: line.product.cost, total: line.total, taxRate: line.taxRate, taxAmount: line.taxAmount,
+      price: line.packs !== null ? round((line.product.packPrice ?? 0) / (line.product.packSize || 1), 2) : line.product.price, cost: line.product.cost, total: line.total, taxRate: line.taxRate, taxAmount: line.taxAmount,
       discountPercent: line.discountPercent, discountAmount: line.discountAmount,
       promotionId: line.promotion?.id ?? null, promotionLabel: line.promotion ? promoLabel(line.promotion) : null, returnedQuantity: 0,
+      saleUnit: line.packs !== null ? "pack" : "unit", packUnit: line.packs !== null ? line.product.packUnit ?? null : null,
+      packSize: line.packs !== null ? line.product.packSize ?? null : null, packQuantity: line.packs,
+      packPrice: line.packs !== null ? line.product.packPrice ?? null : null,
     };
     sale.items.push(item);
   }
@@ -540,6 +615,10 @@ async function productColumns(db: Db, d: Obj, ignoreId: number | null, partial: 
     if (!c) { c = { id: nextId(db, "categories"), name: category }; db.categories.push(c); }
     out.categoryId = c.id;
   }
+  if (v.present("saleMode")) out.saleMode = v.oneOf("saleMode", ["retail", "wholesale", "both"] as const) ?? "retail";
+  if (v.present("packUnit")) out.packUnit = v.str("packUnit", { max: 30 }) || null;
+  if (v.present("packSize")) { const n = v.num("packSize", { gt: 0, max: 999999 }); out.packSize = n == null ? null : round(n, 3); }
+  if (v.present("packPrice")) { const n = v.num("packPrice", { min: 0, max: 999999999999 }); out.packPrice = n == null ? null : round(n, 2); }
   const stock = v.num("stock", { min: 0, max: 999999999 });
   return { cols: out, stock };
 }
@@ -630,7 +709,8 @@ export async function executeAction(db: Db, kind: string, payload: Obj, author: 
   switch (kind) {
     case "product.add": {
       const { cols, stock } = await productColumns(db, payload, null, false);
-      const p: ProductRow = { id: nextId(db, "products"), name: "", categoryId: null, price: 0, cost: 0, taxRate: null, stock: 0, minStock: 0, unit: "pièce", barcode: null, expiryDate: null, ...cols };
+      const p: ProductRow = { id: nextId(db, "products"), name: "", categoryId: null, price: 0, cost: 0, taxRate: null, stock: 0, minStock: 0, unit: "pièce", barcode: null, expiryDate: null, saleMode: "retail", ...cols };
+      assertPackConsistency(p);
       db.products.push(p);
       const initial = round(stock ?? 0, 3);
       if (initial > 0) stockIncrease(db, p.id, initial, { type: "initial", user: author, reason: "Stock initial à la création du produit", refType: "product", refId: p.id });
@@ -640,6 +720,7 @@ export async function executeAction(db: Db, kind: string, payload: Obj, author: 
       const p = findOr(db.products, payload.id, "Produit");
       const { cols, stock } = await productColumns(db, dataOf(payload), p.id, true);
       Object.assign(p, cols);
+      assertPackConsistency(p);
       if (stock !== null && stock !== undefined) stockSet(db, p.id, stock, { type: "adjustment", user: author, reason: "Correction depuis la fiche produit", refType: "product", refId: p.id });
       break;
     }
@@ -659,6 +740,11 @@ export async function executeAction(db: Db, kind: string, payload: Obj, author: 
       if (v.present("email")) row.email = v.email("email") || null;
       if (v.present("address")) row.address = v.str("address", { max: 1000 }) || null;
       if (v.present("creditLimit")) { const c = v.num("creditLimit", { min: 0, max: 999999999999 }); row.creditLimit = c === null || c === undefined ? null : round(c, 2); }
+      if (v.present("reminderEveryDays")) {
+        const r = v.int("reminderEveryDays");
+        if (r != null && (r < 0 || r > 365)) throw invalid("reminderEveryDays", "La fréquence de rappel doit être comprise entre 0 et 365 jours.");
+        row.reminderEveryDays = r ?? null;
+      }
       if (!existing) db.customers.push(row);
       break;
     }

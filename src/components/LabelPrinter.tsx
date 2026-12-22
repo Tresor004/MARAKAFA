@@ -111,10 +111,10 @@ export default function LabelPrinter() {
                   </div>
                   <div className="text-sm text-slate-600 hidden sm:block">{fmtCurrency(p.price)}</div>
                   <div className="flex items-center gap-1">
-                    <button disabled={!ok} onClick={() => setCopy(p.id, (copies[p.id] ?? 0) - 1)} className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40" aria-label="Moins">−</button>
-                    <input disabled={!ok} type="number" min="0" max="500" className="w-14 text-center text-sm border border-slate-300 rounded-lg py-1 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                      value={copies[p.id] ?? 0} onChange={e => setCopy(p.id, Number(e.target.value))} aria-label={`Exemplaires ${p.name}`} />
-                    <button disabled={!ok} onClick={() => setCopy(p.id, (copies[p.id] ?? 0) + 1)} className="w-7 h-7 rounded-lg bg-slate-900 text-white disabled:opacity-40" aria-label="Plus">+</button>
+                    <button disabled={!ok} onClick={() => setCopy(p.id, (copies[p.id] ?? 0) - 1)} className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40" aria-label="Moins">−</button>
+                    <input disabled={!ok} type="text" inputMode="numeric" placeholder="0" className="w-14 text-center text-base sm:text-sm border border-slate-300 rounded-lg py-1"
+                      value={copies[p.id] || ""} onChange={e => setCopy(p.id, Number(e.target.value.replace(/D/g, "")) || 0)} aria-label={`Exemplaires ${p.name}`} />
+                    <button disabled={!ok} onClick={() => setCopy(p.id, (copies[p.id] ?? 0) + 1)} className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-slate-900 text-white disabled:opacity-40" aria-label="Plus">+</button>
                   </div>
                 </div>
               );

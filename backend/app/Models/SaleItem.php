@@ -11,7 +11,7 @@ class SaleItem extends Model
         'sale_id', 'product_id', 'product_name',
         'quantity', 'unit_price', 'unit_cost', 'total',
         'tax_rate', 'tax_amount', 'discount_percent', 'discount_amount', 'promotion_id', 'promotion_label',
-        'returned_quantity',
+        'returned_quantity', 'sale_unit', 'pack_unit', 'pack_size', 'pack_quantity', 'pack_price',
     ];
 
     protected $casts = [
@@ -24,6 +24,9 @@ class SaleItem extends Model
         'discount_percent'  => 'float',
         'discount_amount'   => 'float',
         'returned_quantity' => 'float',
+        'pack_size'         => 'float',
+        'pack_quantity'     => 'float',
+        'pack_price'        => 'float',
     ];
 
     public function sale(): BelongsTo

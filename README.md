@@ -3,7 +3,7 @@
 Application complète de gestion de supermarché : caisse, produits, stocks, achats, clients, fournisseurs, pertes, inventaire,
 employés/rôles avec **circuit de validation administrateur**, notifications, tableau de bord, factures et PDF.
 
-Fonctions métier : journal des mouvements de stock · retours/avoirs · ventes à crédit et créances clients · sessions de caisse (écart de caisse) · TVA par produit · achats HT/TTC · remises et promotions · statistiques (évolution, marge par catégorie, comparaison de périodes) · codes-barres (douchette, caméra, étiquettes) · inventaire avec indicateurs, historique des écarts et fiches imprimables (comptage vierge, résultat).
+Fonctions métier : journal des mouvements de stock · retours/avoirs · ventes à crédit et créances clients · sessions de caisse (écart de caisse) · TVA par produit · achats HT/TTC · remises et promotions · statistiques (évolution, marge par catégorie, comparaison de périodes) · codes-barres (douchette, caméra, étiquettes) · inventaire avec indicateurs, historique des écarts et fiches imprimables (comptage vierge, résultat) · vente en gros et au détail (cartons, sacs…) · échéances de crédit, rappels et relances clients (WhatsApp/SMS) · application installable (PWA) sur ordinateur, tablette et téléphone.
 
 - **Interface** : React 19 + TypeScript + Vite + Tailwind (`src/`)
 - **API** : Laravel 13 + Sanctum + SQLite (`backend/`) — voir [backend/README.md](backend/README.md)
@@ -37,7 +37,7 @@ Puis ouvrir http://127.0.0.1:5173 — `admin@himarket.sn` / `admin123`.
 
 ```cmd
 npm run typecheck     # TypeScript
-npm run test:api      # 93 tests Laravel
+npm run test:api      # 105 tests Laravel
 ```
 
 Audit complet et pistes d'amélioration : [AUDIT.md](AUDIT.md).

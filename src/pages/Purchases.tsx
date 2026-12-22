@@ -4,6 +4,7 @@ import { Product, Purchase } from "../types";
 import { Card, Button, Modal, Field, inputClass, EmptyState, Badge, SearchSelect } from "../components/ui";
 import { IconPlus, IconTrash, IconSearch, IconDownload, IconEdit } from "../components/Icons";
 import { useToast, useConfirm } from "../components/ui";
+import { parseNum } from "../utils/packs";
 import jsPDF from "jspdf";
 
 function PriceMode({ value, onChange }: { value: "ht" | "ttc"; onChange: (m: "ht" | "ttc") => void }) {
@@ -16,15 +17,23 @@ function PriceMode({ value, onChange }: { value: "ht" | "ttc"; onChange: (m: "ht
   );
 }
 
-/** Ligne de saisie : le prix peut être saisi HT ou TTC ; le serveur recalcule tout (HT, TVA, TTC) et reste l'autorité. */
-interface Line { productId: string; name: string; quantity: number; price: number; taxRate: number; priceMode: "ht" | "ttc" }
+/**
+ * Ligne de saisie (champs texte : aucune valeur par défaut imposée). Le prix peut être saisi HT ou TTC, à l'unité
+ * ou par conditionnement (carton, sac…) ; le serveur reçoit des unités de détail et recalcule tout (HT, TVA, TTC).
+ */
+interface Line {
+  productId: string; name: string; unit: string; packUnit: string | null; packSize: number | null;
+  buyUnit: "unit" | "pack"; qty: string; price: string; taxRate: string; priceMode: "ht" | "ttc";
+}
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 function calc(l: Line) {
-  const unitHt = l.priceMode === "ttc" ? l.price / (1 + l.taxRate / 100) : l.price;
-  const ht = r2(l.quantity * unitHt);
-  const ttc = r2(ht * (1 + l.taxRate / 100));
-  return { unitHt: r2(unitHt), ht, ttc, tax: r2(ttc - ht) };
+  const q = parseNum(l.qty) ?? 0, price = parseNum(l.price) ?? 0, rate = parseNum(l.taxRate) ?? 0;
+  const per = l.buyUnit === "pack" && l.packSize ? l.packSize : 1;
+  const priceHt = l.priceMode === "ttc" ? price / (1 + rate / 100) : price;  // par unité d'achat
+  const ht = r2(q * priceHt);
+  const ttc = r2(ht * (1 + rate / 100));
+  return { units: Math.round(q * per * 1000) / 1000, unitPrice: price / per, rate, ht, ttc, tax: r2(ttc - ht) };
 }
 
 export default function Purchases() {
@@ -44,19 +53,46 @@ export default function Purchases() {
   const isEditing = !!editingId;
 
   const openAdd = () => { setEditingId(null); setItems([]); setSupplierId(""); setSearch(""); setOpen(true); };
-  const openEditModal = (p: Purchase) => { setEditingId(p.id); setItems(p.items.map(i => ({ productId: i.productId, name: i.name, quantity: i.quantity, price: i.price, taxRate: i.taxRate ?? 0, priceMode: "ht" as const }))); setSupplierId(p.supplierId); setSearch(""); setOpen(true); };
+  const openEditModal = (p: Purchase) => {
+    setEditingId(p.id);
+    setItems(p.items.map(i => {
+      const prod = products.find(x => x.id === i.productId);
+      return { productId: i.productId, name: i.name, unit: prod?.unit || "unité", packUnit: prod?.packUnit ?? null, packSize: prod?.packSize ?? null,
+        buyUnit: "unit" as const, qty: String(i.quantity), price: String(i.price), taxRate: i.taxRate ? String(i.taxRate) : "", priceMode: "ht" as const };
+    }));
+    setSupplierId(p.supplierId); setSearch(""); setOpen(true);
+  };
   const closeModal = () => { setOpen(false); setEditingId(null); };
 
-  const addItem = (p: Product) => { setItems(it => [...it, { productId: p.id, name: p.name, quantity: 1, price: p.cost, taxRate: p.taxRate ?? ss.taxRate, priceMode: "ht" }]); };
+  /** Ajoute un produit ; s'il a un conditionnement de gros, l'achat est proposé par carton/sac. */
+  const addItem = (p: Product) => {
+    const hasPack = !!(p.packUnit && (p.packSize ?? 0) > 0);
+    const rate = p.taxRate ?? ss.taxRate;
+    const cost = hasPack ? r2(p.cost * (p.packSize as number)) : p.cost;
+    setItems(it => [...it, {
+      productId: p.id, name: p.name, unit: p.unit || "unité", packUnit: hasPack ? p.packUnit! : null, packSize: hasPack ? p.packSize! : null,
+      buyUnit: hasPack ? "pack" : "unit", qty: "", price: cost > 0 ? String(cost) : "", taxRate: rate ? String(rate) : "", priceMode: "ht",
+    }]);
+  };
+  /** Change l'unité d'achat d'une ligne en convertissant le prix saisi. */
+  const switchUnit = (idx: number, to: "unit" | "pack") => setItems(it => it.map((l, i) => {
+    if (i !== idx || l.buyUnit === to || !l.packSize) return l;
+    const p = parseNum(l.price);
+    const price = p == null ? l.price : String(r2(to === "pack" ? p * l.packSize : p / l.packSize));
+    return { ...l, buyUnit: to, price };
+  }));
   const updateItem = (idx: number, patch: Partial<Line>) => setItems(it => it.map((item, i) => i === idx ? { ...item, ...patch } : item));
   const removeItem = (idx: number) => setItems(it => it.filter((_, i) => i !== idx));
 
   const save = async () => {
     if (!supplierId || items.length === 0) return push("Fournisseur et articles requis", "error");
     const supplier = suppliers.find(s => s.id === supplierId)!;
-    if (items.some(i => !(i.quantity > 0))) return push("Chaque ligne doit avoir une quantité supérieure à 0", "error");
+    if (items.some(i => !((parseNum(i.qty) ?? 0) > 0))) return push("Chaque ligne doit avoir une quantité supérieure à 0", "error");
+    if (items.some(i => parseNum(i.price) == null)) return push("Indiquez le prix d'achat de chaque ligne", "error");
+    if (items.some(i => (parseNum(i.taxRate) ?? 0) > 100)) return push("La TVA doit être comprise entre 0 et 100 %", "error");
     const tot = total;
-    const payloadItems = items.map(i => ({ productId: i.productId, name: i.name, quantity: i.quantity, price: i.price, taxRate: i.taxRate, priceMode: i.priceMode }));
+    // Le serveur reçoit toujours des unités de détail : un carton de 12 acheté 6 000 = 12 unités à 500.
+    const payloadItems = items.map(i => { const c = calc(i); return { productId: i.productId, name: i.name, quantity: c.units, price: r2(c.unitPrice), taxRate: c.rate, priceMode: i.priceMode }; });
     if (isEditing) {
       const ok = await requestOrExec({
         kind: "purchase.update", module: "Achats", action: "Modifier un bon d'achat",
@@ -405,7 +441,7 @@ export default function Purchases() {
         {/* Supplier + Reference */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
           <Field label="Fournisseur">
-            <SearchSelect value={supplierId} onChange={setSupplierId}
+            <SearchSelect value={supplierId} onChange={setSupplierId} placeholder="Choisir un fournisseur…"
               options={suppliers.map(s => ({ value: s.id, label: s.name }))} />
           </Field>
           <Field label="Référence" hint={isEditing ? "" : "Auto-générée"}>
@@ -422,74 +458,66 @@ export default function Purchases() {
           <IconSearch size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input className={inputClass + " pl-9"} placeholder="Rechercher un produit..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        <div className="grid grid-cols-2 gap-2 mb-4 max-h-28 overflow-y-auto">
-          {filteredProducts.slice(0, 12).map(p => (
-            <button key={p.id} onClick={() => addItem(p)} className="text-left text-xs border border-slate-200 rounded-lg p-2 hover:bg-slate-50 transition">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4 max-h-40 overflow-y-auto">
+          {filteredProducts.slice(0, 24).map(p => (
+            <button key={p.id} onClick={() => addItem(p)} className="text-left text-xs border border-slate-200 rounded-lg p-2 hover:bg-slate-50 active:bg-slate-100 transition min-w-0">
               <div className="font-semibold truncate">{p.name}</div>
-              <div className="text-slate-500">Stock: {p.stock}</div>
+              <div className="text-slate-500 truncate">Stock : {p.stock} {p.unit}{p.packUnit && p.packSize ? ` · ${p.packUnit} de ${p.packSize}` : ""}</div>
             </button>
           ))}
+          {filteredProducts.length === 0 && <p className="col-span-full text-xs text-slate-500 py-2">Aucun produit trouvé.</p>}
         </div>
 
-        {/* Items list — desktop table + mobile cards */}
-        {/* Desktop */}
-        <div className="border border-slate-200 rounded-xl overflow-hidden hidden sm:block">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-600">
-              <tr>
-                <th className="py-2 px-3 text-left">Produit</th>
-                <th className="py-2 px-3 text-right w-20">Qté</th>
-                <th className="py-2 px-3 text-right w-32">Prix unitaire</th>
-                <th className="py-2 px-3 text-right w-20">TVA %</th>
-                <th className="py-2 px-3 text-right w-28">Total TTC</th>
-                <th className="py-2 px-3 w-10"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((it, idx) => (
-                <tr key={idx} className="border-t border-slate-100">
-                  <td className="py-2 px-3 max-w-[160px] truncate">{it.name}</td>
-                  <td className="py-2 px-3"><input type="number" min="0" step="any" aria-label={`Quantité ${it.name}`} className={inputClass + " !py-1 text-right"} value={it.quantity} onChange={e => updateItem(idx, { quantity: +e.target.value })} /></td>
-                  <td className="py-2 px-3">
-                    <input type="number" min="0" step="any" aria-label={`Prix ${it.name}`} className={inputClass + " !py-1 text-right"} value={it.price} onChange={e => updateItem(idx, { price: +e.target.value })} />
+        {/* Articles : une carte par ligne (lisible sur téléphone comme sur ordinateur) */}
+        <div className="space-y-2">
+          {items.length === 0 && <p className="text-center text-slate-500 text-sm py-6 border border-dashed border-slate-300 rounded-xl">Aucun article ajouté : touchez un produit ci-dessus.</p>}
+          {items.map((it, idx) => {
+            const c = calc(it);
+            const packLabel = `${it.packUnit} de ${it.packSize} ${it.unit}`;
+            return (
+              <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-slate-900 leading-snug break-words">{it.name}</div>
+                    {it.buyUnit === "pack" && c.units > 0 && <div className="text-[11px] text-slate-500">= {String(c.units).replace(".", ",")} {it.unit} en stock</div>}
+                  </div>
+                  <div className="text-right flex-shrink-0">
+                    <div className="text-sm font-bold text-slate-900">{fmtCurrency(c.ttc)}</div>
+                    <div className="text-[10px] text-slate-400">HT {fmtCurrency(c.ht)}</div>
+                  </div>
+                  <button onClick={() => removeItem(idx)} className="p-2 -mr-1 -mt-1 text-rose-600 rounded-lg hover:bg-rose-50 flex-shrink-0" aria-label={`Retirer ${it.name}`}><IconTrash size={15} /></button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)] gap-2 items-start">
+                  <label className="min-w-0">
+                    <span className="block text-[10px] font-semibold uppercase text-slate-500 mb-0.5">Acheté par</span>
+                    {it.packSize ? (
+                      <select className={inputClass + " !py-1.5 min-w-0"} value={it.buyUnit} aria-label={`Unité d'achat ${it.name}`}
+                        onChange={e => switchUnit(idx, e.target.value as "unit" | "pack")}>
+                        <option value="pack">{packLabel}</option>
+                        <option value="unit">{it.unit} (à l'unité)</option>
+                      </select>
+                    ) : <div className="py-1.5 text-sm text-slate-700">{it.unit}</div>}
+                  </label>
+                  <label className="min-w-0">
+                    <span className="block text-[10px] font-semibold uppercase text-slate-500 mb-0.5">Quantité</span>
+                    <input type="text" inputMode="decimal" aria-label={`Quantité ${it.name}`} placeholder="Ex : 10" className={inputClass + " !py-1.5 text-right min-w-0"}
+                      value={it.qty} onChange={e => updateItem(idx, { qty: e.target.value.replace(/[^\d.,]/g, "") })} />
+                  </label>
+                  <label className="min-w-0">
+                    <span className="block text-[10px] font-semibold uppercase text-slate-500 mb-0.5">Prix par {it.buyUnit === "pack" ? it.packUnit : it.unit}</span>
+                    <input type="text" inputMode="decimal" aria-label={`Prix ${it.name}`} placeholder="Prix d'achat" className={inputClass + " !py-1.5 text-right min-w-0"}
+                      value={it.price} onChange={e => updateItem(idx, { price: e.target.value.replace(/[^\d.,]/g, "") })} />
                     <PriceMode value={it.priceMode} onChange={m => updateItem(idx, { priceMode: m })} />
-                  </td>
-                  <td className="py-2 px-3 align-top"><input type="number" min="0" max="100" step="any" aria-label={`TVA ${it.name}`} className={inputClass + " !py-1 text-right"} value={it.taxRate} onChange={e => updateItem(idx, { taxRate: Math.min(100, Math.max(0, +e.target.value || 0)) })} /></td>
-                  <td className="py-2 px-3 text-right font-bold align-top pt-3">{fmtCurrency(calc(it).ttc)}<div className="text-[10px] font-normal text-slate-400">HT {fmtCurrency(calc(it).ht)}</div></td>
-                  <td className="py-2 px-3"><button onClick={() => removeItem(idx)} className="p-1.5 text-rose-600 rounded hover:bg-rose-50"><IconTrash size={14} /></button></td>
-                </tr>
-              ))}
-              {items.length === 0 && <tr><td colSpan={6} className="text-center text-slate-500 py-6">Aucun article ajouté</td></tr>}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile items */}
-        <div className="sm:hidden space-y-2">
-          {items.length === 0 && <p className="text-center text-slate-500 text-sm py-6">Aucun article ajouté</p>}
-          {items.map((it, idx) => (
-            <div key={idx} className="p-3 rounded-xl bg-slate-50 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-sm font-semibold text-slate-900 flex-1 min-w-0 leading-snug">{it.name}</div>
-                <div className="text-right flex-shrink-0">
-                  <div className="text-sm font-bold text-slate-900">{fmtCurrency(calc(it).ttc)}</div>
-                  <button onClick={() => removeItem(idx)} className="text-rose-600 text-[11px] hover:underline">Retirer</button>
+                  </label>
+                  <label className="min-w-0">
+                    <span className="block text-[10px] font-semibold uppercase text-slate-500 mb-0.5">TVA %</span>
+                    <input type="text" inputMode="decimal" aria-label={`TVA ${it.name}`} placeholder="0" className={inputClass + " !py-1.5 text-right min-w-0"}
+                      value={it.taxRate} onChange={e => updateItem(idx, { taxRate: e.target.value.replace(/[^\d.,]/g, "") })} />
+                  </label>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <Field label="Quantité">
-                  <input type="number" min="0" step="any" className={inputClass + " !py-1.5 text-center text-sm"} value={it.quantity} onChange={e => updateItem(idx, { quantity: +e.target.value })} />
-                </Field>
-                <Field label="Prix unitaire">
-                  <input type="number" min="0" step="any" className={inputClass + " !py-1.5 text-center text-sm"} value={it.price} onChange={e => updateItem(idx, { price: +e.target.value })} />
-                </Field>
-                <Field label="TVA %">
-                  <input type="number" min="0" max="100" step="any" className={inputClass + " !py-1.5 text-center text-sm"} value={it.taxRate} onChange={e => updateItem(idx, { taxRate: Math.min(100, Math.max(0, +e.target.value || 0)) })} />
-                </Field>
-              </div>
-              <PriceMode value={it.priceMode} onChange={m => updateItem(idx, { priceMode: m })} />
-            </div>
-          ))}
+            );
+          })}
         </div>
       </Modal>
     </div>

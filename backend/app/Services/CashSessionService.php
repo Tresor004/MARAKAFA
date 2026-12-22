@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\CashSession;
 use App\Models\Payment;
-use App\Models\ShopSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -22,26 +21,44 @@ class CashSessionService
         return CashSession::where('user_id', $user->id)->where('status', 'open')->latest('id')->first();
     }
 
-    public function open(User $user, float $openingFloat): CashSession
+    /**
+     * Ouverture : le caissier déclare le montant de la journée de la veille et le montant présent dans le tiroir,
+     * puis confirme avec son mot de passe (vérifié par le contrôleur). Les administrateurs sont prévenus.
+     */
+    public function open(User $user, float $openingFloat, float $previousDayAmount): CashSession
     {
         if ($openingFloat < 0) {
-            throw ValidationException::withMessages(['openingFloat' => ['Le fond de caisse ne peut pas être négatif.']]);
+            throw ValidationException::withMessages(['openingFloat' => ['Le montant à l\'ouverture ne peut pas être négatif.']]);
+        }
+        if ($previousDayAmount < 0) {
+            throw ValidationException::withMessages(['previousDayAmount' => ['Le montant de la veille ne peut pas être négatif.']]);
         }
 
-        return DB::transaction(function () use ($user, $openingFloat) {
+        $session = DB::transaction(function () use ($user, $openingFloat, $previousDayAmount) {
             if ($this->current($user)) {
                 throw ValidationException::withMessages(['session' => ['Vous avez déjà une caisse ouverte.']]);
             }
 
             return CashSession::create([
-                'user_id'       => $user->id,
-                'opened_at'     => now(),
-                'opening_float' => round($openingFloat, 2),
-                'status'        => 'open',
+                'user_id'             => $user->id,
+                'opened_at'           => now(),
+                'opening_float'       => round($openingFloat, 2),
+                'previous_day_amount' => round($previousDayAmount, 2),
+                'status'              => 'open',
             ]);
         });
-    }
 
+        $fmt = fn (float $n) => number_format($n, 0, ',', ' ');
+        $this->notif->notifyAdmins(
+            'Caisse ouverte',
+            "{$user->name} a ouvert sa caisse à " . $session->opened_at->format('H:i')
+                . ' — montant de la veille : ' . $fmt((float) $session->previous_day_amount)
+                . ', montant à l\'ouverture : ' . $fmt((float) $session->opening_float) . '.',
+            'info', $user->id, $user->name, 'sales',
+        );
+
+        return $session;
+    }
     public function close(CashSession $session, User $by, float $counted, ?string $note): CashSession
     {
         if ($session->status !== 'open') {
@@ -121,12 +138,12 @@ class CashSessionService
         ];
     }
 
-    /** Session à laquelle rattacher un encaissement de $user, ou erreur si la boutique l'exige. */
+    /** Session à laquelle rattacher un encaissement de $user ; si $required, une caisse fermée bloque l'encaissement. */
     public function forPayment(User $user, bool $required): ?CashSession
     {
         $session = $this->current($user);
-        if (! $session && $required && ShopSetting::instance()->require_cash_session) {
-            throw ValidationException::withMessages(['session' => ['Ouvrez votre caisse avant d\'encaisser.']]);
+        if (! $session && $required) {
+            throw ValidationException::withMessages(['session' => ['La caisse est fermée : ouvrez votre caisse avant d\'encaisser.']]);
         }
 
         return $session;

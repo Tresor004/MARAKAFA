@@ -5,13 +5,14 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\Sale;
-use App\Models\ShopSetting;
 use App\Models\StockMovement;
 use Tests\ApiTestCase;
 
 class CreditReturnCashTest extends ApiTestCase
 {
     private Customer $client;
+
+    protected bool $openTills = false; // les sessions de caisse sont testées ici : on les ouvre explicitement
 
     protected function setUp(): void
     {
@@ -21,6 +22,8 @@ class CreditReturnCashTest extends ApiTestCase
 
     private function sell(array $items, array $extra = [], $as = null)
     {
+        $this->openTill($as ?? $this->cashier);
+
         return $this->as($as ?? $this->cashier)->postJson('/api/sales', ['items' => $items] + $extra);
     }
 
@@ -222,8 +225,8 @@ class CreditReturnCashTest extends ApiTestCase
         $this->as($this->cashier);
         $this->getJson('/api/cash-sessions/current')->assertOk()->assertContent('null');
 
-        $id = $this->postJson('/api/cash-sessions', ['openingFloat' => 10000])->assertCreated()->json('id');
-        $this->postJson('/api/cash-sessions', ['openingFloat' => 5])->assertStatus(422); // déjà ouverte
+        $id = $this->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 10000, 'password' => 'fatou123'])->assertCreated()->json('id');
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 5, 'password' => 'fatou123'])->assertStatus(422); // déjà ouverte
 
         $riz = $this->product('100001');
         $this->sell([['productId' => $riz->id, 'quantity' => 2]], ['paid' => 20000]);                                  // espèces 17000 (3000 de monnaie rendue)
@@ -257,7 +260,7 @@ class CreditReturnCashTest extends ApiTestCase
     public function test_cash_refund_is_counted_in_the_cashiers_open_session(): void
     {
         $this->as($this->cashier);
-        $id = $this->postJson('/api/cash-sessions', ['openingFloat' => 0])->json('id');
+        $id = $this->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 0, 'password' => 'fatou123'])->json('id');
         $sale = Sale::findOrFail($this->sell([['productId' => $this->product('100001')->id, 'quantity' => 1]])->json('sale.id'));
 
         // le caissier demande un retour, l'admin approuve : le tiroir du caissier est débité
@@ -270,22 +273,70 @@ class CreditReturnCashTest extends ApiTestCase
             ->assertJsonPath('summary.refunds', 8500)->assertJsonPath('summary.expectedCash', 0);
     }
 
-    public function test_require_cash_session_blocks_sales_until_the_till_is_open(): void
+    public function test_a_closed_till_blocks_every_sale(): void
     {
-        ShopSetting::instance()->update(['require_cash_session' => true]);
         $items = [['productId' => $this->product('100001')->id, 'quantity' => 1]];
 
-        $this->sell($items)->assertStatus(422)->assertJsonValidationErrors('session');
+        foreach ([$this->cashier, $this->admin] as $u) {
+            $this->as($u)->postJson('/api/sales', ['items' => $items])->assertStatus(422)->assertJsonValidationErrors('session');
+        }
         $this->assertDatabaseCount('sales', 0);
 
-        $this->postJson('/api/cash-sessions', ['openingFloat' => 0])->assertCreated();
-        $this->sell($items)->assertCreated();
+        $this->as($this->cashier)->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 0, 'password' => 'fatou123'])->assertCreated();
+        $this->postJson('/api/sales', ['items' => $items])->assertCreated();
         $this->assertNotNull(Sale::first()->cash_session_id);
     }
 
+    public function test_opening_requires_previous_day_amount_opening_amount_and_password(): void
+    {
+        $this->as($this->cashier);
+        $this->postJson('/api/cash-sessions', ['openingFloat' => 5000, 'password' => 'fatou123'])
+            ->assertStatus(422)->assertJsonValidationErrors('previousDayAmount');
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 120000, 'password' => 'fatou123'])
+            ->assertStatus(422)->assertJsonValidationErrors('openingFloat');
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 120000, 'openingFloat' => 5000])
+            ->assertStatus(422)->assertJsonValidationErrors('password');
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 120000, 'openingFloat' => 5000, 'password' => 'mauvais'])
+            ->assertStatus(422)->assertJsonValidationErrors('password')->assertJsonPath('errors.password.0', 'Mot de passe incorrect.');
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => -1, 'openingFloat' => 5000, 'password' => 'fatou123'])
+            ->assertStatus(422)->assertJsonValidationErrors('previousDayAmount');
+        $this->assertDatabaseCount('cash_sessions', 0);
+        $this->assertDatabaseMissing('notifications', ['title' => 'Caisse ouverte']);
+
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 120000, 'openingFloat' => 5000, 'password' => 'fatou123'])
+            ->assertCreated()->assertJsonPath('previousDayAmount', 120000)->assertJsonPath('openingFloat', 5000)
+            ->assertJsonPath('summary.expectedCash', 5000);
+    }
+
+    public function test_wrong_passwords_are_rate_limited(): void
+    {
+        $this->as($this->cashier);
+        $body = ['previousDayAmount' => 0, 'openingFloat' => 0];
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/cash-sessions', $body + ['password' => 'mauvais'])->assertJsonPath('errors.password.0', 'Mot de passe incorrect.');
+        }
+        $this->postJson('/api/cash-sessions', $body + ['password' => 'fatou123'])->assertStatus(422)
+            ->assertJsonPath('errors.password.0', fn ($m) => str_starts_with($m, 'Trop de tentatives'));
+        $this->assertDatabaseCount('cash_sessions', 0);
+    }
+
+    public function test_admins_are_alerted_when_a_till_is_opened(): void
+    {
+        $this->as($this->cashier)->postJson('/api/cash-sessions', ['previousDayAmount' => 120000, 'openingFloat' => 5000, 'password' => 'fatou123'])->assertCreated();
+
+        $n = \App\Models\AppNotification::where('title', 'Caisse ouverte')->get();
+        $this->assertCount(1, $n); // un seul administrateur dans les données de test
+        $this->assertSame($this->admin->id, $n->first()->user_id);
+        $this->assertStringContainsString($this->cashier->name, $n->first()->message);
+        $this->assertStringContainsString('120 000', $n->first()->message);
+        $this->assertStringContainsString('5 000', $n->first()->message);
+
+        // le caissier lui-même n'est pas notifié
+        $this->as($this->cashier)->getJson('/api/notifications')->assertOk()->assertJsonMissing(['title' => 'Caisse ouverte']);
+    }
     public function test_sessions_are_private_to_their_owner_except_for_admins(): void
     {
-        $id = $this->as($this->cashier)->postJson('/api/cash-sessions', ['openingFloat' => 100])->json('id');
+        $id = $this->as($this->cashier)->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 100, 'password' => 'fatou123'])->json('id');
 
         $this->as($this->manager)->postJson("/api/cash-sessions/{$id}/close", ['countedCash' => 100])->assertForbidden();
         $this->getJson('/api/cash-sessions')->assertOk()->assertJsonCount(0);                       // le gestionnaire ne voit que les siennes
@@ -296,7 +347,7 @@ class CreditReturnCashTest extends ApiTestCase
     public function test_settlements_are_attached_to_the_open_session(): void
     {
         $this->as($this->cashier);
-        $this->postJson('/api/cash-sessions', ['openingFloat' => 1000]);
+        $this->postJson('/api/cash-sessions', ['previousDayAmount' => 0, 'openingFloat' => 1000, 'password' => 'fatou123']);
         $this->lessive(2, 2000);
         $this->postJson("/api/customers/{$this->client->id}/payments", ['amount' => 1000])->assertCreated();
 

@@ -6,6 +6,7 @@ import { useToast } from "../components/ui";
 import { LOCAL_MODE } from "../api";
 import LocalDataCard from "../components/LocalDataCard";
 import { IconCamera, IconCheck, IconTrash, IconStore, IconMapPin, IconFileText, IconReceipt, IconPalette, IconPhone, IconMail, IconTag, IconCoin, IconLightbulb, IconClipboard } from "../components/Icons";
+import { REMINDER_CHOICES } from "../utils/packs";
 
 const SHOP_TYPES = [
   "Supermarché", "Boutique", "Épicerie", "Librairie", "Pharmacie",
@@ -41,6 +42,7 @@ export default function Settings() {
   };
 
   const save = async () => {
+    if (form.allowCredit && !(form.creditDefaultDays >= 1)) return push("Le délai de paiement proposé doit être d'au moins 1 jour", "error");
     if (!(await updateShopSettings(form))) return;   // erreur déjà affichée
     setHasChanges(false);
     push("Paramètres enregistrés avec succès !");
@@ -260,7 +262,7 @@ export default function Settings() {
                 />
               </Field>
               <Field label="Taux de taxe (%)" hint="TVA, TPS, etc. — mis à 0 si non applicable.">
-                <input type="number" min="0" max="100" step="0.5" className={inputClass} value={form.taxRate} onChange={e => set("taxRate", +e.target.value)} placeholder="18" />
+                <input type="text" inputMode="decimal" className={inputClass} value={form.taxRate || ""} onChange={e => set("taxRate", Math.min(100, Math.max(0, Number(e.target.value.replace(",", ".")) || 0)))} placeholder="0 (aucune TVA)" />
               </Field>
               <Field label="Préfixe de facture" hint="Ex : FAC → FAC-2025-0001">
                 <input className={inputClass} value={form.invoicePrefix} onChange={e => set("invoicePrefix", e.target.value)} placeholder="FAC" />
@@ -289,7 +291,7 @@ export default function Settings() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Remise manuelle maximale d'un caissier (%)" hint="L'administrateur n'est pas limité. 0 = les caissiers ne peuvent accorder aucune remise manuelle (les promotions restent appliquées).">
-                <input type="number" min="0" max="100" step="any" className={inputClass} value={form.maxDiscountPercent} onChange={e => set("maxDiscountPercent", Math.min(100, Math.max(0, +e.target.value || 0)))} />
+                <input type="text" inputMode="decimal" className={inputClass} value={form.maxDiscountPercent || ""} placeholder="0 (aucune remise)" onChange={e => set("maxDiscountPercent", Math.min(100, Math.max(0, Number(e.target.value.replace(",", ".")) || 0)))} />
               </Field>
             </div>
             <label className="flex items-start gap-3 p-4 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50">
@@ -297,11 +299,23 @@ export default function Settings() {
               <span><b className="text-sm text-slate-900">Autoriser les ventes à crédit et les paiements partiels</b>
                 <span className="block text-xs text-slate-500 mt-0.5">Un client identifié peut repartir en laissant un solde, qui devient une créance à encaisser plus tard (plafond réglable par client).</span></span>
             </label>
-            <label className="flex items-start gap-3 p-4 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50">
-              <input type="checkbox" className="mt-1" checked={form.requireCashSession} onChange={e => set("requireCashSession", e.target.checked)} />
-              <span><b className="text-sm text-slate-900">Exiger l'ouverture de la caisse avant de vendre</b>
-                <span className="block text-xs text-slate-500 mt-0.5">Chaque caissier ouvre sa caisse avec un fond de caisse, puis la ferme en comptant les espèces ; un écart prévient l'administrateur.</span></span>
-            </label>
+            {form.allowCredit && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Field label="Délai de paiement proposé (jours)" hint="Date limite proposée en caisse pour chaque vente à crédit ; le caissier peut la changer.">
+                  <input type="text" inputMode="numeric" className={inputClass} placeholder="30" value={form.creditDefaultDays || ""}
+                    onChange={e => set("creditDefaultDays", Math.min(365, Math.max(0, parseInt(e.target.value.replace(/D/g, ""), 10) || 0)))} />
+                </Field>
+                <Field label="Rappel des créances" hint="Fréquence des rappels « tel client vous doit… » (modifiable client par client). Une alerte est aussi envoyée dès qu'une échéance est dépassée.">
+                  <select className={inputClass} value={String(form.debtReminderDays ?? 3)} onChange={e => set("debtReminderDays", Number(e.target.value))}>
+                    {REMINDER_CHOICES.map(r => <option key={r.value} value={String(r.value)}>{r.label}</option>)}
+                  </select>
+                </Field>
+              </div>
+            )}
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50">
+              <b className="text-sm text-slate-900">Ouverture de caisse obligatoire</b>
+              <span className="block text-xs text-slate-500 mt-0.5">Une caisse fermée empêche toute vente. Pour ouvrir sa caisse, le caissier saisit le montant de la journée de la veille, le montant présent dans le tiroir et son mot de passe ; l'administrateur est alerté à chaque ouverture. À la fermeture, un écart de caisse le prévient aussi.</span>
+            </div>
           </div>
         )}
 

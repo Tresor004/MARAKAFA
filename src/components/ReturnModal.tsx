@@ -3,6 +3,7 @@ import { Sale } from "../types";
 import { useStore, fmtCurrency } from "../store";
 import { Modal, Button, Field, inputClass, useToast, SearchSelect } from "./ui";
 import { PAYMENT_METHODS, RETURN_REASONS, CASH_METHOD } from "../constants";
+import { saleItemQtyLabel } from "../utils/packs";
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -91,10 +92,10 @@ export default function ReturnModal({ sale, onClose }: { sale: Sale | null; onCl
                 {chosen.map(c => (
                   <tr key={keyOf(c)} className="border-t border-slate-100">
                     <td className="py-2 px-3">{c.it.name}{(c.it.returnedQuantity ?? 0) > 0 && <div className="text-[11px] text-rose-600">déjà retourné : {c.it.returnedQuantity}</div>}</td>
-                    <td className="py-2 px-3 text-right text-slate-600">{c.it.quantity}</td>
+                    <td className="py-2 px-3 text-right text-slate-600">{c.it.quantity}{c.it.saleUnit === "pack" && <div className="text-[10px] text-slate-400">{saleItemQtyLabel(c.it)}</div>}</td>
                     <td className="py-2 px-3 text-right">
                       {c.remaining > 0 ? (
-                        <input type="number" min="0" max={c.remaining} step="any" inputMode="decimal" aria-label={`Quantité retournée ${c.it.name}`}
+                        <input type="text" inputMode="decimal" aria-label={`Quantité retournée ${c.it.name}`}
                           className={inputClass + " !py-1 text-right"} value={qty[keyOf(c)] ?? ""} placeholder={`0 – ${c.remaining}`}
                           onChange={e => setQty(q => ({ ...q, [keyOf(c)]: e.target.value }))} />
                       ) : <span className="text-xs text-slate-400">tout retourné</span>}

@@ -220,8 +220,12 @@ async function protectedRoute(db: Db, me: UserRow, is: Matcher, q: URLSearchPara
   }
   if (is("POST", "cash-sessions")) {
     need(db, me, "sales");
-    const amount = new V(b).num("openingFloat", { required: true, min: 0, max: 999999999999 }) as number;
-    const c = S.cashOpen(db, me, amount);
+    const v = new V(b);
+    const previous = v.num("previousDayAmount", { required: true, min: 0, max: 999999999999 }) as number;
+    const amount = v.num("openingFloat", { required: true, min: 0, max: 999999999999 }) as number;
+    const pw = v.str("password", { required: true, max: 255 }) as string;
+    if ((await hashPassword(pw, me.salt)) !== me.passwordHash) throw invalid("password", "Mot de passe incorrect.");
+    const c = S.cashOpen(db, me, amount, previous);
     return ok(P.cashSession(db, c, S.cashSummary(db, c)), 201);
   }
   if ((m = is("POST", "cash-sessions/:id/close"))) {
@@ -241,11 +245,19 @@ async function protectedRoute(db: Db, me: UserRow, is: Matcher, q: URLSearchPara
     const open = db.sales.filter(s => s.customerId === c.id && s.balanceDue > 0.004).sort((a, b2) => a.id - b2.id);
     return ok({
       customerId: String(c.id), balance: round(open.reduce((a, s) => a + s.balanceDue, 0)), creditLimit: c.creditLimit,
-      openSales: open.map(s => ({ id: String(s.id), invoiceNo: s.invoiceNo, date: s.date, total: s.total - s.returnedTotal, balanceDue: s.balanceDue })),
+      openSales: open.map(s => ({ id: String(s.id), invoiceNo: s.invoiceNo, date: s.date, total: s.total - s.returnedTotal, balanceDue: s.balanceDue, dueDate: s.dueDate ?? null })),
       payments: db.payments.filter(p => p.customerId === c.id && p.kind === "settlement").sort((a, b2) => b2.id - a.id).slice(0, 50).map(p => ({
         id: String(p.id), date: p.date, amount: p.amount, method: p.method, userName: db.users.find(u => u.id === p.userId)?.name ?? "—", saleId: p.saleId ? String(p.saleId) : null,
       })),
     });
+  }
+  if ((m = is("POST", "customers/:id/dunning"))) {
+    need(db, me, "customers", "sales");
+    const c = db.customers.find(x => x.id === m![0] && !x.deleted);
+    if (!c) throw notFound();
+    const channel = new V(b).oneOf("channel", ["whatsapp", "sms", "call", "other"] as const) ?? null;
+    c.lastDunnedAt = new Date().toISOString(); c.dunningCount = (c.dunningCount ?? 0) + 1; c.lastRemindedAt = isoDate();
+    return ok({ ...P.customer(db, c), channel });
   }
   if ((m = is("POST", "customers/:id/payments"))) {
     need(db, me, "sales", "customers");
@@ -304,6 +316,16 @@ async function protectedRoute(db: Db, me: UserRow, is: Matcher, q: URLSearchPara
     if (v.present("maxDiscountPercent")) s.maxDiscountPercent = v.num("maxDiscountPercent", { min: 0, max: 100 }) ?? 0;
     const rcs = v.bool("requireCashSession"); if (rcs !== undefined) s.requireCashSession = rcs;
     const ac = v.bool("allowCredit"); if (ac !== undefined) s.allowCredit = ac;
+    if (v.present("creditDefaultDays")) {
+      const n = v.int("creditDefaultDays");
+      if (n == null || n < 1 || n > 365) throw invalid("creditDefaultDays", "Le délai de paiement doit être compris entre 1 et 365 jours.");
+      s.creditDefaultDays = n;
+    }
+    if (v.present("debtReminderDays")) {
+      const n = v.int("debtReminderDays");
+      if (n == null || n < 0 || n > 365) throw invalid("debtReminderDays", "La fréquence de rappel doit être comprise entre 0 et 365 jours.");
+      s.debtReminderDays = n;
+    }
     return ok(P.settings(s));
   }
 
@@ -369,6 +391,7 @@ async function protectedRoute(db: Db, me: UserRow, is: Matcher, q: URLSearchPara
 
   // ── Notifications
   if (is("GET", "notifications")) {
+    S.runDailyChecksOncePerDay(db); // rappels même si l'application reste ouverte plusieurs jours
     const rows = visibleNotifications(db, me).sort((a, b2) => b2.notifiedAt - a.notifiedAt || b2.id - a.id).slice(0, 200);
     const read = db.notificationReads[me.id] ?? [];
     return ok(rows.map(n => P.notification(n, read)));
@@ -381,6 +404,7 @@ async function protectedRoute(db: Db, me: UserRow, is: Matcher, q: URLSearchPara
     return ok({ ok: true });
   }
   if (is("POST", "notifications/read-all")) {
+    S.runDailyChecksOncePerDay(db);
     const read = new Set(db.notificationReads[me.id] ?? []);
     visibleNotifications(db, me).forEach(n => read.add(n.id));
     db.notificationReads[me.id] = [...read];

@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   maxDiscountPercent: 10,
   requireCashSession: false,
   allowCredit: true,
+  creditDefaultDays: 30,
+  debtReminderDays: 3,
 };
 
 /** done = exécuté ; pending = demande envoyée à l'administrateur ; error = refusé par le serveur (message déjà affiché) */
@@ -46,7 +48,8 @@ export type Resource =
   | "promotions" | "cashSession";
 
 /** Ligne de panier envoyée au serveur : seuls produit, quantité et remise manuelle — les montants sont calculés côté serveur. */
-export interface CartLine { productId: string; quantity: number; discountPercent?: number }
+/** unit = détail ; pack = gros (quantity en conditionnements) */
+export interface CartLine { productId: string; quantity: number; discountPercent?: number; unit?: "unit" | "pack" }
 
 type CategoryRow = { id: string; name: string; productsCount: number };
 
@@ -108,9 +111,11 @@ interface StoreContextType {
   onlineUsers: string[];
 
   /** `paid` omis = payé en totalité ; inférieur au total = paiement partiel / à crédit (client obligatoire). */
-  addSale: (items: CartLine[], customerId?: string, paymentMethod?: string, paid?: number) => Promise<Sale | null>;
+  addSale: (items: CartLine[], customerId?: string, paymentMethod?: string, paid?: number, dueDate?: string) => Promise<Sale | null>;
+  /** Note qu'une relance a été envoyée au client (WhatsApp, SMS, appel). */
+  recordDunning: (customerId: string, channel: "whatsapp" | "sms" | "call" | "other") => Promise<boolean>;
 
-  openCashSession: (openingFloat: number) => Promise<boolean>;
+  openCashSession: (data: { previousDayAmount: number; openingFloat: number; password: string }) => Promise<boolean>;
   closeCashSession: (id: string, countedCash: number, note: string) => Promise<CashSession | null>;
   /** Encaisse un règlement sur la créance d'un client (sans saleId : dettes les plus anciennes d'abord). */
   settleCustomer: (customerId: string, data: { amount: number; method: string; saleId?: string; note?: string }) => Promise<boolean>;
@@ -355,13 +360,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   // ───────────────────────── Ventes ─────────────────────────
-  const addSale = async (items: CartLine[], customerId?: string, paymentMethod = "Espèces", paid?: number): Promise<Sale | null> => {
+  const addSale = async (items: CartLine[], customerId?: string, paymentMethod = "Espèces", paid?: number, dueDate?: string): Promise<Sale | null> => {
     try {
       const r = await api<{ sale: Sale; products: Product[] }>("POST", "/sales", {
-        items: items.map(i => ({ productId: i.productId, quantity: i.quantity, discountPercent: i.discountPercent || 0 })),
+        items: items.map(i => ({ productId: i.productId, quantity: i.quantity, discountPercent: i.discountPercent || 0, unit: i.unit ?? "unit" })),
         customerId: customerId || null,
         paymentMethod,
         paid: paid ?? null,
+        dueDate: dueDate || null,
       });
       await refresh("products", "sales", "customers", "notifications", "cashSession", "promotions");
       return r.sale;
@@ -373,10 +379,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   // ───────────────────────── Caisse : sessions et créances ─────────────────────────
-  const openCashSession = async (openingFloat: number): Promise<boolean> => {
+  const openCashSession = async (data: { previousDayAmount: number; openingFloat: number; password: string }): Promise<boolean> => {
     try {
-      await api("POST", "/cash-sessions", { openingFloat });
-      await refresh("cashSession");
+      await api("POST", "/cash-sessions", data);
+      await refresh("cashSession", "notifications");
       return true;
     } catch (e) { push(errMsg(e), "error"); return false; }
   };
@@ -395,6 +401,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         amount: data.amount, method: data.method, saleId: data.saleId || null, note: data.note || null,
       });
       await refresh("customers", "sales", "cashSession");
+      return true;
+    } catch (e) { push(errMsg(e), "error"); return false; }
+  };
+
+  const recordDunning = async (customerId: string, channel: "whatsapp" | "sms" | "call" | "other"): Promise<boolean> => {
+    try {
+      await api("POST", `/customers/${customerId}/dunning`, { channel });
+      await refresh("customers");
       return true;
     } catch (e) { push(errMsg(e), "error"); return false; }
   };
@@ -547,7 +561,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       pendingActions, pendingCount, approveAction, rejectAction, requestOrExec,
       notifications, myNotifications: notifications, unreadCount, markAllRead, markRead,
       updateProfile, makeAvatarPreview, onlineUsers,
-      addSale, openCashSession, closeCashSession, settleCustomer, addRole, updateRole, deleteRole, updateShopSettings,
+      addSale, recordDunning, openCashSession, closeCashSession, settleCustomer, addRole, updateRole, deleteRole, updateShopSettings,
       addCategory, deleteCategory, renameCategory,
     }}>
       {children}

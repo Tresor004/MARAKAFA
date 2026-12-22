@@ -24,23 +24,29 @@ export interface SettingsRow {
   email: string; website: string; address: string; city: string; country: string; currency: string; currencyCode: string;
   taxRate: number; invoicePrefix: string; invoiceFooter: string; thankYouMessage: string;
   maxDiscountPercent: number; requireCashSession: boolean; allowCredit: boolean;
+  creditDefaultDays?: number; debtReminderDays?: number; // délai de paiement proposé ; rappel des créances (0 = jamais)
 }
 export interface CategoryRow { id: number; name: string }
 export interface ProductRow {
   id: number; name: string; categoryId: number | null; price: number; cost: number; taxRate: number | null;
   stock: number; minStock: number; unit: string; barcode: string | null; expiryDate: string | null; deleted?: boolean;
+  /** Vente en gros : conditionnement de packSize unités vendu packPrice (le stock reste en unités de détail). */
+  saleMode?: "retail" | "wholesale" | "both"; packUnit?: string | null; packSize?: number | null; packPrice?: number | null;
 }
-export interface CustomerRow { id: number; name: string; phone: string | null; email: string | null; address: string | null; totalPurchases: number; creditLimit: number | null; createdAt: string; deleted?: boolean }
+export interface CustomerRow { id: number; name: string; phone: string | null; email: string | null; address: string | null; totalPurchases: number; creditLimit: number | null; createdAt: string; deleted?: boolean;
+  reminderEveryDays?: number | null; lastRemindedAt?: string | null; lastDunnedAt?: string | null; dunningCount?: number }
 export interface SupplierRow { id: number; name: string; contact: string | null; phone: string | null; email: string | null; address: string | null }
 export interface SaleItemRow {
   id: number; productId: number; name: string; quantity: number; price: number; cost: number; total: number;
   taxRate: number; taxAmount: number; discountPercent: number; discountAmount: number;
   promotionId: number | null; promotionLabel: string | null; returnedQuantity: number;
+  saleUnit?: "unit" | "pack"; packUnit?: string | null; packSize?: number | null; packQuantity?: number | null; packPrice?: number | null;
 }
 export interface SaleRow {
   id: number; invoiceNo: string; customerId: number | null; userId: number; total: number; taxRate: number; taxAmount: number;
   paid: number; change: number; amountPaid: number; balanceDue: number; returnedTotal: number; paymentMethod: string;
   date: string; createdAt: string; cashSessionId: number | null; items: SaleItemRow[];
+  dueDate?: string | null; overdueNotifiedAt?: string | null;
 }
 export interface SaleReturnRow {
   id: number; returnNo: string; saleId: number; userId: number; date: string; total: number; taxAmount: number;
@@ -76,7 +82,7 @@ export interface PromotionRow {
   categoryId: number | null; productId: number | null; minQuantity: number; startsOn: string | null; endsOn: string | null; active: boolean;
 }
 export interface CashSessionRow {
-  id: number; userId: number; openedAt: string; closedAt: string | null; openingFloat: number; expectedCash: number | null;
+  id: number; userId: number; openedAt: string; closedAt: string | null; openingFloat: number; previousDayAmount?: number | null; expectedCash: number | null;
   countedCash: number | null; difference: number | null; note: string | null; status: "open" | "closed";
 }
 
@@ -99,6 +105,7 @@ export const DEFAULT_SETTINGS: SettingsRow = {
   phone: "", phone2: "", email: "", website: "", address: "", city: "", country: "",
   currency: "FCFA", currencyCode: "XOF", taxRate: 0, invoicePrefix: "FAC", invoiceFooter: "",
   thankYouMessage: "Merci pour votre visite ! À bientôt.", maxDiscountPercent: 10, requireCashSession: false, allowCredit: true,
+  creditDefaultDays: 30, debtReminderDays: 3,
 };
 
 /** Compte créé au premier lancement (comme CleanInstallSeeder côté serveur). */
@@ -108,6 +115,10 @@ export const DEFAULT_ADMIN = { email: "admin@himarket.sn", password: "admin123" 
 export const pad = (n: number) => String(n).padStart(2, "0");
 export const isoDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const nowIso = () => new Date().toISOString();
+/** Date ISO (AAAA-MM-JJ) décalée de n jours. */
+export const addDaysIso = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoDate(d); };
+/** Nombre de jours entre deux dates ISO. */
+export const daysBetween = (a: string, b: string) => Math.round((new Date(b + "T12:00:00").getTime() - new Date(a + "T12:00:00").getTime()) / 86_400_000);
 export const round = (n: number, d = 2) => { const f = 10 ** d; return Math.round((n + Number.EPSILON) * f) / f; };
 
 // ───────────────────────── Mots de passe (PBKDF2, jamais stockés en clair) ─────────────────────────

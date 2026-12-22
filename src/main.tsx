@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
+import "./pwa"; // capte l'invitation à installer l'application dès le chargement
 import App from "./App";
 
 // Force la locale française pour l'affichage des sélecteurs de date natifs (JJ/MM/AAAA)

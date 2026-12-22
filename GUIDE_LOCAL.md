@@ -105,7 +105,8 @@ Utilisation des nouvelles fonctions :
 
 - **Douchette code-barres** : cliquez dans le champ de recherche de la caisse et scannez (la plupart des douchettes simulent un clavier). Le bouton *Camera* utilise la camera du telephone/PC (Chrome, Edge ou Android ; en HTTPS ou sur `localhost`).
 - **Etiquettes** : *Produits -> Etiquettes* ; dans la fenetre d'impression, choisissez marges *Aucune* et echelle *100 %*.
-- **Caisse obligatoire / credit / remise maximale** : *Parametres -> Regles de vente*.
+- **Ouverture de caisse** (obligatoire pour vendre) : *Caisse -> Ouvrir la caisse*, saisir le montant de la journee de la veille, le montant present dans le tiroir et son mot de passe ; l'administrateur recoit une notification.
+- **Credit / remise maximale** : *Parametres -> Regles de vente*.
 
 ## Reinitialiser les donnees de demonstration
 

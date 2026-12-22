@@ -3,6 +3,9 @@
 namespace App\Services;
 
 use App\Models\AppNotification;
+use App\Models\ShopSetting;
+use App\Models\Sale;
+use App\Models\Customer;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -134,7 +137,10 @@ class NotificationService
             );
         }
 
-        // 2. Produits périmés encore en stock
+        // 2. Crédits clients : échéances dépassées et rappels périodiques
+        $this->runCreditReminders();
+
+        // 3. Produits périmés encore en stock
         $expired = Product::where('stock', '>', 0)->whereNotNull('expiry_date')
             ->whereDate('expiry_date', '<', $today)->orderBy('name')->get();
         if ($expired->isNotEmpty() && ! $already('Produits périmés détectés')) {
@@ -148,7 +154,67 @@ class NotificationService
         }
     }
 
-    /** Lance les contrôles quotidiens au plus une fois par jour (appelé à la connexion). */
+    /**
+     * Crédits clients, une notification par client débiteur (employés ayant accès aux clients) :
+     *  - dès qu'une échéance est dépassée (une seule fois par vente) ;
+     *  - puis à la fréquence de rappel du client (sinon celle de la boutique ; 0 = jamais).
+     */
+    public function runCreditReminders(): void
+    {
+        $today = today();
+        $default = (int) (ShopSetting::instance()->debt_reminder_days ?? 3);
+
+        $customers = Customer::withCreditSummary()->whereHas('sales', fn ($q) => $q->where('balance_due', '>', 0.004))->get();
+        foreach ($customers as $c) {
+            $balance = round((float) $c->sales_sum_balance_due, 2);
+            if ($balance <= 0.004) {
+                continue;
+            }
+            $overdue = round((float) ($c->overdue_sum ?? 0), 2);
+            $oldestDue = $c->next_due_date ? \Illuminate\Support\Carbon::parse($c->next_due_date) : null;
+
+            // Ventes dont l'échéance vient d'être dépassée et pas encore signalées
+            $newlyOverdue = Sale::where('customer_id', $c->id)->where('balance_due', '>', 0.004)
+                ->whereDate('due_date', '<', $today)->whereNull('overdue_notified_at')->get();
+
+            $every = $c->reminder_every_days ?? $default;
+            $reminderDue = $every > 0 && (! $c->last_reminded_at || $c->last_reminded_at->copy()->addDays($every)->lte($today));
+
+            if ($newlyOverdue->isEmpty() && ! $reminderDue) {
+                continue;
+            }
+
+            if ($overdue > 0.004) {
+                $days = $oldestDue ? (int) $oldestDue->diffInDays($today) : 0;
+                $title = 'Crédit en retard';
+                $message = "{$c->name} doit " . $this->money($balance) . ', dont ' . $this->money($overdue)
+                    . ' en retard' . ($oldestDue ? ' (échéance du ' . $oldestDue->format('d/m/Y') . ", {$days} jour" . ($days > 1 ? 's' : '') . ')' : '')
+                    . '. Pensez à le relancer.';
+                $type = 'error';
+            } else {
+                $title = 'Rappel de crédit';
+                $message = "{$c->name} vous doit " . $this->money($balance)
+                    . ($oldestDue ? ' (à payer avant le ' . $oldestDue->format('d/m/Y') . ')' : '') . '.';
+                $type = 'warning';
+            }
+
+            $this->notifyAll($title, $message, $type, null, 'Système', 'customers', (string) $c->id, 'customers');
+
+            if ($newlyOverdue->isNotEmpty()) {
+                Sale::whereIn('id', $newlyOverdue->pluck('id'))->update(['overdue_notified_at' => now()]);
+            }
+            $c->forceFill(['last_reminded_at' => $today])->saveQuietly();
+        }
+    }
+
+    private function money(float $n): string
+    {
+        $currency = ShopSetting::instance()->currency ?: 'FCFA';
+
+        return number_format($n, 0, ',', ' ') . ' ' . $currency;
+    }
+
+    /** Lance les contrôles quotidiens au plus une fois par jour (appelé à la connexion et au rafraîchissement des notifications). */
     public function runDailyChecksOncePerDay(): void
     {
         $key = 'daily-checks:' . today()->toDateString();

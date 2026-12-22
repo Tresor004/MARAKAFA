@@ -39,6 +39,10 @@ final class Present
             'unit'       => $p->unit,
             'barcode'    => $p->barcode ?: null,
             'expiryDate' => $p->expiry_date?->toDateString(),
+            'saleMode'   => $p->sale_mode ?: 'retail',
+            'packUnit'   => $p->pack_unit,
+            'packSize'   => $p->pack_size !== null ? (float) $p->pack_size : null,
+            'packPrice'  => $p->pack_price !== null ? (float) $p->pack_price : null,
         ];
     }
 
@@ -64,6 +68,11 @@ final class Present
                 'discountAmount'   => (float) $i->discount_amount,
                 'promotionLabel'   => $i->promotion_label,
                 'returnedQuantity' => (float) $i->returned_quantity,
+                'saleUnit'         => $i->sale_unit ?: 'unit',
+                'packUnit'         => $i->pack_unit,
+                'packSize'         => $i->pack_size !== null ? (float) $i->pack_size : null,
+                'packQuantity'     => $i->pack_quantity !== null ? (float) $i->pack_quantity : null,
+                'packPrice'        => $i->pack_price !== null ? (float) $i->pack_price : null,
             ])->values()->all(),
             'total'         => (float) $s->total,
             'taxRate'       => (float) $s->tax_rate,
@@ -73,6 +82,7 @@ final class Present
             'amountPaid'    => $paidAmount,
             'balanceDue'    => $balance,
             'returnedTotal' => (float) $s->returned_total,
+            'dueDate'       => $s->due_date?->toDateString(),
             'paymentStatus' => $balance <= 0.004 ? 'paid' : ($paidAmount <= 0.004 ? 'unpaid' : 'partial'),
             'customerId'    => $s->customer_id ? (string) $s->customer_id : null,
             'customerName'  => $s->customer?->name,
@@ -146,6 +156,12 @@ final class Present
             'totalPurchases' => (float) $c->total_purchases,
             'creditLimit'    => $c->credit_limit !== null ? (float) $c->credit_limit : null,
             'balance'        => round((float) ($c->sales_sum_balance_due ?? 0), 2), // créance : ce que le client doit
+            'overdueAmount'  => round((float) ($c->overdue_sum ?? 0), 2),         // part dont l'échéance est dépassée
+            'nextDueDate'    => $c->next_due_date ? substr((string) $c->next_due_date, 0, 10) : null, // plus ancienne échéance non réglée
+            'reminderEveryDays' => $c->reminder_every_days,                         // null = réglage de la boutique, 0 = jamais
+            'lastRemindedAt' => $c->last_reminded_at?->toDateString(),
+            'lastDunnedAt'   => $c->last_dunned_at?->toIso8601String(),
+            'dunningCount'   => (int) $c->dunning_count,
             'createdAt'      => $c->created_at?->toDateString(),
         ];
     }
@@ -287,6 +303,8 @@ final class Present
             'maxDiscountPercent' => (float) $s->max_discount_percent,
             'requireCashSession' => (bool) $s->require_cash_session,
             'allowCredit'        => (bool) $s->allow_credit,
+            'creditDefaultDays'  => (int) ($s->credit_default_days ?? 30),
+            'debtReminderDays'   => (int) ($s->debt_reminder_days ?? 3),
         ];
     }
 
@@ -342,6 +360,7 @@ final class Present
             'openedAt'      => $c->opened_at?->toIso8601String(),
             'closedAt'      => $c->closed_at?->toIso8601String(),
             'openingFloat'  => (float) $c->opening_float,
+            'previousDayAmount' => $c->previous_day_amount !== null ? (float) $c->previous_day_amount : null,
             'expectedCash'  => $c->status === 'closed' ? (float) $c->expected_cash : $summary['expectedCash'],
             'countedCash'   => $c->counted_cash !== null ? (float) $c->counted_cash : null,
             'difference'    => $c->difference !== null ? (float) $c->difference : null,

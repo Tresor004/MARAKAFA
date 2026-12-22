@@ -10,7 +10,8 @@ export default function Losses() {
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [productId, setProductId] = useState("");
-  const [quantity, setQuantity] = useState(0);
+  const [qtyInput, setQtyInput] = useState("");
+  const quantity = Number(qtyInput.replace(",", ".")) || 0;
   const [reason, setReason] = useState("Péremption");
 
   const save = async () => {
@@ -26,7 +27,7 @@ export default function Losses() {
     });
     if (ok === "error") return;
     push(ok === "done" ? "Perte enregistrée · stock mis à jour" : "Action en attente de validation par l'administrateur");
-    setOpen(false); setProductId(""); setQuantity(0);
+    setOpen(false); setProductId(""); setQtyInput("");
   };
   const remove = async (id: string) => {
     const loss = losses.find(l => l.id === id);
@@ -150,7 +151,7 @@ export default function Losses() {
                 { value: "Autre", label: "Autre" },
               ]} />
           </Field>
-          <Field label="Quantité perdue"><input type="number" className={inputClass} value={quantity} onChange={e => setQuantity(+e.target.value)} /></Field>
+          <Field label="Quantité perdue"><input type="text" inputMode="decimal" className={inputClass} value={qtyInput} placeholder="Ex : 2" onChange={e => setQtyInput(e.target.value.replace(/[^d.,]/g, ""))} /></Field>
           {productId && (() => { const p = products.find(x => x.id === productId); return p ? <Field label="Valeur estimée"><div className="py-2 font-bold text-rose-700">{fmtCurrency((p?.cost || 0) * quantity)}</div></Field> : null; })()}
         </div>
         <div className="flex justify-end gap-2 mt-6">

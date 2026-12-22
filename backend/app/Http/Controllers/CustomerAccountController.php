@@ -26,6 +26,7 @@ class CustomerAccountController extends Controller
             'openSales'   => $open->map(fn ($s) => [
                 'id' => (string) $s->id, 'invoiceNo' => $s->invoice_no, 'date' => $s->sale_date->toDateString(),
                 'total' => (float) $s->total - (float) $s->returned_total, 'balanceDue' => (float) $s->balance_due,
+                'dueDate' => $s->due_date?->toDateString(),
             ])->values(),
             'payments'    => $payments->map(fn ($p) => [
                 'id' => (string) $p->id, 'date' => $p->payment_date->toDateString(), 'amount' => (float) $p->amount,
@@ -50,5 +51,23 @@ class CustomerAccountController extends Controller
         );
 
         return response()->json(['message' => 'Règlement enregistré.', 'applied' => count($created)], 201);
+    }
+
+    /**
+     * POST /api/customers/{customer}/dunning — note qu'une relance vient d'être envoyée au client
+     * (WhatsApp, SMS ou appel depuis l'appareil de l'employé). Sert d'historique et repousse le prochain rappel.
+     */
+    public function dunning(Request $request, Customer $customer): JsonResponse
+    {
+        $d = $request->validate(['channel' => ['nullable', 'string', 'in:whatsapp,sms,call,other']]);
+        $customer->forceFill([
+            'last_dunned_at'   => now(),
+            'dunning_count'    => (int) $customer->dunning_count + 1,
+            'last_reminded_at' => today(),
+        ])->save();
+
+        $fresh = Customer::withCreditSummary()->findOrFail($customer->id);
+
+        return response()->json(\App\Http\Support\Present::customer($fresh) + ['channel' => $d['channel'] ?? null]);
     }
 }

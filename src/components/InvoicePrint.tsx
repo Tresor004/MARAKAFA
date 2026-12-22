@@ -1,5 +1,6 @@
 import { Sale } from "../types";
 import { useStore, fmtDate } from "../store";
+import { saleItemQtyLabel, saleItemUnitPrice } from "../utils/packs";
 
 const nf = new Intl.NumberFormat("fr-SN");
 const money = (n: number) => nf.format(Math.round(n * 100) / 100);
@@ -19,7 +20,7 @@ export default function InvoicePrint({ sale }: { sale: Sale }) {
 
   const taxAmt = sale.taxAmount ?? 0;
   const grand = sale.total;
-  const listTotal = sale.items.reduce((a, i) => a + i.price * i.quantity, 0);
+  const listTotal = sale.items.reduce((a, i) => a + i.total + (i.discountAmount ?? 0), 0);
   const discounts = sale.items.reduce((a, i) => a + (i.discountAmount ?? 0), 0);
   const hasDiscount = discounts > 0.004;
   const returned = sale.returnedTotal ?? 0;
@@ -84,8 +85,8 @@ export default function InvoicePrint({ sale }: { sale: Sale }) {
                     {note && <div style={{ fontSize: 10, color: "#64748b" }}>{note}</div>}
                     {(it.returnedQuantity ?? 0) > 0 && <div style={{ fontSize: 10, color: "#be123c" }}>Retourné : {it.returnedQuantity}</div>}
                   </td>
-                  <td style={{ ...td, textAlign: "right" }}>{it.quantity}</td>
-                  <td style={{ ...td, textAlign: "right" }}>{money(it.price)}</td>
+                  <td style={{ ...td, textAlign: "right" }}>{saleItemQtyLabel(it)}</td>
+                  <td style={{ ...td, textAlign: "right" }}>{money(saleItemUnitPrice(it))}</td>
                   {hasDiscount && <td style={{ ...td, textAlign: "right", color: "#047857" }}>{(it.discountAmount ?? 0) > 0 ? `-${money(it.discountAmount ?? 0)}` : ""}</td>}
                   <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>{money(it.total)}</td>
                 </tr>
@@ -120,6 +121,9 @@ export default function InvoicePrint({ sale }: { sale: Sale }) {
             <div style={{ ...row, padding: "10px", border: "2px solid #be123c", color: "#be123c", fontWeight: 800, marginTop: 6 }}>
               <span>RESTE À PAYER</span><span>{money(balance)} {cur}</span>
             </div>
+          )}
+          {balance > 0.004 && sale.dueDate && (
+            <div style={{ ...row, color: "#be123c", fontWeight: 700 }}><span>À régler avant le</span><span>{fmtDate(sale.dueDate)}</span></div>
           )}
         </div>
 

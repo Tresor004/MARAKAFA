@@ -15,6 +15,7 @@ class Sale extends Model
         'invoice_no', 'customer_id', 'user_id',
         'total', 'tax_rate', 'tax_amount', 'paid', 'change_due', 'payment_method', 'sale_date',
         'amount_paid', 'balance_due', 'returned_total', 'cash_session_id',
+        'due_date', 'overdue_notified_at',
     ];
 
     protected $casts = [
@@ -27,6 +28,8 @@ class Sale extends Model
         'balance_due'    => 'float',
         'returned_total' => 'float',
         'sale_date'  => 'date',
+        'due_date'   => 'date',
+        'overdue_notified_at' => 'datetime',
     ];
 
     public function customer(): BelongsTo

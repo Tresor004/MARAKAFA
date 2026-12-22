@@ -3,7 +3,6 @@ import { api, errMsg } from "../api";
 import { useStore } from "../store";
 import { StockMovement, StockMovementType } from "../types";
 import { Badge, Button, Card, EmptyState, inputClass, SearchSelect } from "./ui";
-import { IconSearch } from "./Icons";
 
 export const MOVEMENT_LABELS: Record<StockMovementType, string> = {
   sale: "Vente", sale_return: "Retour client", purchase: "Achat", purchase_cancel: "Achat annulé",
@@ -26,20 +25,15 @@ export default function StockJournal() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [q, setQ] = useState("");
-  const [qApplied, setQApplied] = useState("");
   const [type, setType] = useState("");
   const [productId, setProductId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
-  // Recherche texte : on attend la fin de la saisie pour ne pas solliciter l'API à chaque lettre
-  useEffect(() => { const t = setTimeout(() => { setQApplied(q.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [q]);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
     const p = new URLSearchParams({ page: String(page), perPage: String(PER_PAGE) });
-    if (qApplied) p.set("q", qApplied);
     if (type) p.set("type", type);
     if (productId) p.set("productId", productId);
     if (from) p.set("from", from);
@@ -49,36 +43,42 @@ export default function StockJournal() {
       setRows(r.data); setTotal(r.total); setLastPage(r.lastPage);
     } catch (e) { setError(errMsg(e)); }
     setLoading(false);
-  }, [page, qApplied, type, productId, from, to]);
+  }, [page, type, productId, from, to]);
 
   // `products` est rechargé après chaque opération qui touche au stock (vente, achat, ajustement…) → le journal reste à jour
   useEffect(() => { void load(); }, [load, products]);
 
-  const reset = () => { setQ(""); setQApplied(""); setType(""); setProductId(""); setFrom(""); setTo(""); setPage(1); };
-  const filtered = !!(qApplied || type || productId || from || to);
+  const reset = () => { setType(""); setProductId(""); setFrom(""); setTo(""); setPage(1); };
+  const filtered = !!(type || productId || from || to);
   const fmtDateTime = (iso: string) => new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   return (
     <div className="space-y-4">
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
-          <div className="relative xl:col-span-2">
-            <IconSearch size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input className={inputClass + " pl-9"} placeholder="Produit, motif, référence, employé…" value={q} onChange={e => setQ(e.target.value)} aria-label="Rechercher dans le journal" />
-          </div>
-          <SearchSelect value={productId} onChange={v => { setProductId(v); setPage(1); }} allLabel="Tous les produits"
-            options={products.map(p => ({ value: p.id, label: p.name }))} />
-          <select className={inputClass} value={type} onChange={e => { setType(e.target.value); setPage(1); }} aria-label="Type de mouvement">
-            <option value="">Tous les types</option>
-            {(Object.keys(MOVEMENT_LABELS) as StockMovementType[]).map(t => <option key={t} value={t}>{MOVEMENT_LABELS[t]}</option>)}
-          </select>
-          <div className="flex items-center gap-2 text-xs text-slate-600">
-            <input type="date" className={inputClass + " !py-2 !text-xs"} value={from} onChange={e => { setFrom(e.target.value); setPage(1); }} aria-label="Du" />
-            <span>→</span>
-            <input type="date" className={inputClass + " !py-2 !text-xs"} value={to} onChange={e => { setTo(e.target.value); setPage(1); }} aria-label="Au" />
-          </div>
+      <Card className="p-3 sm:p-4">
+        {/* Filtres : une colonne sur téléphone, deux sur tablette, une ligne sur grand écran */}
+        <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] gap-2 sm:gap-3">
+          <label className="col-span-2 lg:col-span-1 min-w-0">
+            <span className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Produit</span>
+            <SearchSelect value={productId} onChange={v => { setProductId(v); setPage(1); }} allLabel="Tous les produits" placeholder="Rechercher un produit…"
+              options={products.map(p => ({ value: p.id, label: p.name }))} />
+          </label>
+          <label className="col-span-2 lg:col-span-1 min-w-0">
+            <span className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Type</span>
+            <select className={inputClass + " min-w-0"} value={type} onChange={e => { setType(e.target.value); setPage(1); }} aria-label="Type de mouvement">
+              <option value="">Tous les types</option>
+              {(Object.keys(MOVEMENT_LABELS) as StockMovementType[]).map(t => <option key={t} value={t}>{MOVEMENT_LABELS[t]}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0">
+            <span className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Du</span>
+            <input type="date" lang="fr-FR" className={inputClass + " min-w-0"} value={from} onChange={e => { setFrom(e.target.value); setPage(1); }} aria-label="Du" />
+          </label>
+          <label className="min-w-0">
+            <span className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Au</span>
+            <input type="date" lang="fr-FR" className={inputClass + " min-w-0"} value={to} onChange={e => { setTo(e.target.value); setPage(1); }} aria-label="Au" />
+          </label>
         </div>
-        <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
           <span><b className="text-slate-900">{total}</b> mouvement{total > 1 ? "s" : ""}{loading && " · chargement…"}</span>
           {filtered && <button onClick={reset} className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Effacer les filtres</button>}
         </div>
@@ -86,7 +86,31 @@ export default function StockJournal() {
 
       {error && <Card className="p-4 text-sm text-rose-700 bg-rose-50 border-rose-200">{error} <button className="underline ml-2" onClick={() => void load()}>Réessayer</button></Card>}
 
-      <Card className="p-0 overflow-hidden">
+      {/* Téléphone : cartes */}
+      <div className="md:hidden space-y-2">
+        {rows.map(m => (
+          <Card key={m.id} className="p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900 break-words">{m.productName}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{fmtDateTime(m.date)} · {m.userName}</div>
+              </div>
+              <div className={`text-right font-black flex-shrink-0 ${m.quantity > 0 ? "text-emerald-700" : m.quantity < 0 ? "text-rose-700" : "text-slate-500"}`}>
+                {m.quantity > 0 ? "+" : ""}{m.quantity}
+                <div className="text-[11px] font-normal text-slate-500">{m.stockBefore} → <b className="text-slate-900">{m.stockAfter}</b></div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs text-slate-600">
+              <Badge tone={TONES[m.type]}>{MOVEMENT_LABELS[m.type] ?? m.type}</Badge>
+              {m.referenceLabel && <span className="font-mono">{m.referenceLabel}</span>}
+              {m.reason && <span className="break-words">{m.reason}</span>}
+            </div>
+          </Card>
+        ))}
+        {!loading && rows.length === 0 && !error && <Card className="p-4"><EmptyState title="Aucun mouvement" subtitle={filtered ? "Modifiez les filtres" : "Les ventes, achats, pertes et ajustements apparaîtront ici"} /></Card>}
+      </div>
+
+      <Card className="p-0 overflow-hidden hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50">
@@ -119,7 +143,7 @@ export default function StockJournal() {
       </Card>
 
       {lastPage > 1 && (
-        <div className="flex items-center justify-center gap-3 text-sm">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-sm">
           <Button variant="outline" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}>← Précédent</Button>
           <span className="text-slate-600">Page <b>{page}</b> / {lastPage}</span>
           <Button variant="outline" disabled={page >= lastPage || loading} onClick={() => setPage(p => p + 1)}>Suivant →</Button>

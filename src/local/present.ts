@@ -12,6 +12,7 @@ export const product = (db: Db, p: ProductRow) => ({
   id: String(p.id), name: p.name, category: db.categories.find(c => c.id === p.categoryId)?.name ?? "",
   price: p.price, cost: p.cost, taxRate: p.taxRate, stock: p.stock, minStock: p.minStock, unit: p.unit,
   barcode: p.barcode || null, expiryDate: p.expiryDate,
+  saleMode: p.saleMode ?? "retail", packUnit: p.packUnit ?? null, packSize: p.packSize ?? null, packPrice: p.packPrice ?? null,
 });
 
 export const saleReturn = (db: Db, r: SaleReturnRow, withSale = true) => ({
@@ -28,9 +29,10 @@ export const sale = (db: Db, x: SaleRow, withReturns = true) => ({
     id: String(i.id), productId: String(i.productId), name: i.name, quantity: i.quantity, price: i.price, cost: i.cost, total: i.total,
     taxRate: i.taxRate, taxAmount: i.taxAmount, discountPercent: i.discountPercent, discountAmount: i.discountAmount,
     promotionLabel: i.promotionLabel, returnedQuantity: i.returnedQuantity,
+    saleUnit: i.saleUnit ?? "unit", packUnit: i.packUnit ?? null, packSize: i.packSize ?? null, packQuantity: i.packQuantity ?? null, packPrice: i.packPrice ?? null,
   })),
   total: x.total, taxRate: x.taxRate, taxAmount: x.taxAmount, paid: x.paid, change: x.change,
-  amountPaid: x.amountPaid, balanceDue: x.balanceDue, returnedTotal: x.returnedTotal,
+  amountPaid: x.amountPaid, balanceDue: x.balanceDue, returnedTotal: x.returnedTotal, dueDate: x.dueDate ?? null,
   paymentStatus: x.balanceDue <= 0.004 ? "paid" : x.amountPaid <= 0.004 ? "unpaid" : "partial",
   customerId: s(x.customerId), customerName: db.customers.find(c => c.id === x.customerId)?.name ?? null,
   userId: String(x.userId), userName: userName(db, x.userId) ?? "—", date: x.date, paymentMethod: x.paymentMethod, createdAt: x.createdAt,
@@ -47,12 +49,22 @@ export const purchase = (db: Db, p: PurchaseRow) => ({
   supplierName: db.suppliers.find(x => x.id === p.supplierId)?.name ?? "—", date: p.date, managerName: userName(db, p.userId) ?? "—",
 });
 
-export const customer = (db: Db, c: CustomerRow) => ({
-  id: String(c.id), name: c.name, phone: c.phone ?? "", email: c.email ?? "", address: c.address ?? "",
-  totalPurchases: c.totalPurchases, creditLimit: c.creditLimit,
-  balance: Math.round(db.sales.filter(x => x.customerId === c.id).reduce((a, x) => a + x.balanceDue, 0) * 100) / 100,
-  createdAt: c.createdAt,
-});
+export const customer = (db: Db, c: CustomerRow) => {
+  const today = isoDate();
+  const open = db.sales.filter(x => x.customerId === c.id && x.balanceDue > 0.004);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const dues = open.map(x => x.dueDate).filter((d): d is string => !!d).sort();
+  return {
+    id: String(c.id), name: c.name, phone: c.phone ?? "", email: c.email ?? "", address: c.address ?? "",
+    totalPurchases: c.totalPurchases, creditLimit: c.creditLimit,
+    balance: r2(open.reduce((a, x) => a + x.balanceDue, 0)),
+    overdueAmount: r2(open.filter(x => x.dueDate && x.dueDate < today).reduce((a, x) => a + x.balanceDue, 0)),
+    nextDueDate: dues[0] ?? null,
+    reminderEveryDays: c.reminderEveryDays ?? null, lastRemindedAt: c.lastRemindedAt ?? null,
+    lastDunnedAt: c.lastDunnedAt ?? null, dunningCount: c.dunningCount ?? 0,
+    createdAt: c.createdAt,
+  };
+};
 
 export const supplier = (x: SupplierRow) => ({
   id: String(x.id), name: x.name, contact: x.contact ?? "", phone: x.phone ?? "", email: x.email ?? "", address: x.address ?? "",
@@ -98,7 +110,7 @@ export const notification = (n: NotificationRow, readIds: number[]) => ({
   targetPage: n.targetPage, targetId: n.targetId,
 });
 
-export const settings = (x: SettingsRow) => ({ ...x });
+export const settings = (x: SettingsRow) => ({ ...x, creditDefaultDays: x.creditDefaultDays ?? 30, debtReminderDays: x.debtReminderDays ?? 3 });
 
 export const stockMovement = (m: StockMovementRow) => ({
   id: String(m.id), productId: s(m.productId), productName: m.productName, userName: m.userName ?? "Système", type: m.type,
@@ -118,7 +130,7 @@ export const promotion = (db: Db, p: PromotionRow) => ({
 
 export const cashSession = (db: Db, c: CashSessionRow, summary: ReturnType<typeof import("./services").cashSummary>) => ({
   id: String(c.id), userId: String(c.userId), userName: userName(db, c.userId) ?? "—", status: c.status,
-  openedAt: c.openedAt, closedAt: c.closedAt, openingFloat: c.openingFloat,
+  openedAt: c.openedAt, closedAt: c.closedAt, openingFloat: c.openingFloat, previousDayAmount: c.previousDayAmount ?? null,
   expectedCash: c.status === "closed" ? c.expectedCash : summary.expectedCash,
   countedCash: c.countedCash, difference: c.difference, note: c.note, summary,
 });

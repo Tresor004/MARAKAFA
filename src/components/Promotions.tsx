@@ -9,7 +9,7 @@ type Form = {
   categoryId: string; productId: string; minQuantity: string; startsOn: string; endsOn: string; active: boolean;
 };
 
-const EMPTY: Form = { name: "", type: "percent", value: "", scope: "all", categoryId: "", productId: "", minQuantity: "1", startsOn: "", endsOn: "", active: true };
+const EMPTY: Form = { name: "", type: "percent", value: "", scope: "all", categoryId: "", productId: "", minQuantity: "", startsOn: "", endsOn: "", active: true };
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -35,7 +35,7 @@ export default function Promotions() {
     setEditing(p);
     setForm({
       name: p.name, type: p.type, value: String(p.value), scope: p.scope, categoryId: p.categoryId ?? "", productId: p.productId ?? "",
-      minQuantity: String(p.minQuantity), startsOn: p.startsOn ?? "", endsOn: p.endsOn ?? "", active: p.active,
+      minQuantity: p.minQuantity ? String(p.minQuantity) : "", startsOn: p.startsOn ?? "", endsOn: p.endsOn ?? "", active: p.active,
     });
     setOpen(true);
   };
@@ -95,12 +95,12 @@ export default function Promotions() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p className="text-sm text-slate-600 max-w-2xl">
           Les promotions s'appliquent automatiquement en caisse. Quand plusieurs promotions concernent un même article, la plus avantageuse est retenue
           (elles ne se cumulent pas entre elles) ; une remise manuelle du caissier peut s'y ajouter.
         </p>
-        <Button onClick={openAdd} className="flex-shrink-0"><IconPlus size={16} /> Promotion</Button>
+        <Button onClick={openAdd} className="flex-shrink-0 w-full sm:w-auto"><IconPlus size={16} /> Nouvelle promotion</Button>
       </div>
 
       <Card className="p-0 overflow-hidden">
@@ -148,7 +148,7 @@ export default function Promotions() {
             </select>
           </Field>
           <Field label={form.type === "percent" ? "Remise (%)" : "Remise par unité"}>
-            <input type="number" min="0" step="any" className={inputClass} value={form.value} onChange={e => setForm({ ...form, value: e.target.value })} />
+            <input type="text" inputMode="decimal" className={inputClass} placeholder={form.type === "percent" ? "Ex : 10" : "Ex : 100"} value={form.value} onChange={e => setForm({ ...form, value: e.target.value })} />
           </Field>
           <Field label="S'applique à">
             <select className={inputClass} value={form.scope} onChange={e => setForm({ ...form, scope: e.target.value as Form["scope"] })}>
@@ -166,7 +166,7 @@ export default function Promotions() {
             </Field>
           )}
           <Field label="Quantité minimale" hint="Ex : 3 = la remise démarre à partir de 3 unités">
-            <input type="number" min="0" step="any" className={inputClass} value={form.minQuantity} onChange={e => setForm({ ...form, minQuantity: e.target.value })} />
+            <input type="text" inputMode="decimal" className={inputClass} placeholder="Aucune" value={form.minQuantity} onChange={e => setForm({ ...form, minQuantity: e.target.value })} />
           </Field>
           <Field label="Début (optionnel)"><input type="date" lang="fr-FR" className={inputClass} value={form.startsOn} onChange={e => setForm({ ...form, startsOn: e.target.value })} /></Field>
           <Field label="Fin (optionnel)"><input type="date" lang="fr-FR" className={inputClass} value={form.endsOn} onChange={e => setForm({ ...form, endsOn: e.target.value })} /></Field>
